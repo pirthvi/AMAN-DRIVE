@@ -1,3 +1,5 @@
+import 'phone_screen.dart';
+
 import 'package:flutter/material.dart';
 
 void main() => runApp(const MyApp());
@@ -93,7 +95,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Widget roleButton(String role, IconData icon) {
     return OutlinedButton.icon(
-      onPressed: () => setState(() => selectedRole = role),
+      onPressed: () {
+        setState(() => selectedRole = role);
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => PhoneScreen(role: role)),
+        );
+      },
       icon: Icon(icon),
       label: Text('Continue as $role'),
       style: OutlinedButton.styleFrom(
