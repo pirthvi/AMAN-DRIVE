@@ -240,3 +240,81 @@ def current_user(
         "roles": [row[0] for row in roles],
         "driver_approval": driver[0] if driver else None,
     }
+
+
+from fastapi import Depends as _aman_depends
+from fastapi import HTTPException as _aman_http_error
+
+def require_approved_driver(
+    user: dict = _aman_depends(current_user),
+):
+    if "driver" not in user.get("roles", []):
+        raise _aman_http_error(403, "Driver account required")
+    if user.get("driver_approval") != "approved":
+        raise _aman_http_error(403, "Driver approval required")
+    return user
+
+
+import os as _review_os
+from typing import Literal as _ReviewLiteral
+from pydantic import BaseModel as _ReviewModel
+from pydantic import Field as _ReviewField
+
+class DriverReviewRequest(_ReviewModel):
+    decision: _ReviewLiteral["approved", "rejected"]
+    reason: str = _ReviewField(min_length=3, max_length=500)
+    documents_reviewed: bool = False
+
+@router.post("/admin/drivers/{driver_id}/review")
+def review_driver(
+    driver_id: str,
+    body: DriverReviewRequest,
+    reviewer: dict = _aman_depends(current_user),
+):
+    allowed = {
+        value.strip()
+        for value in _review_os.getenv(
+            "AMAN_DRIVER_ADMIN_IDS", ""
+        ).split(",")
+        if value.strip()
+    }
+    reviewer_id = str(reviewer["user_id"])
+    if reviewer_id not in allowed:
+        raise _aman_http_error(403, "Admin permission required")
+    if driver_id == reviewer_id:
+        raise _aman_http_error(403, "Self-review is not allowed")
+    reason = body.reason.strip()
+    if len(reason) < 3:
+        raise _aman_http_error(422, "Review reason required")
+    if body.decision == "approved" and not body.documents_reviewed:
+        raise _aman_http_error(422, "Review documents before approval")
+
+    with connect_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT approval_status FROM driver_profiles "
+                "WHERE user_id::text = %s FOR UPDATE",
+                (driver_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise _aman_http_error(404, "Driver not found")
+            if row[0] != "pending":
+                raise _aman_http_error(409, "Driver already reviewed")
+            cur.execute(
+                "UPDATE driver_profiles "
+                "SET approval_status = %s, reviewed_at = NOW() "
+                "WHERE user_id::text = %s",
+                (body.decision, driver_id),
+            )
+            cur.execute(
+                "INSERT INTO driver_review_audit "
+                "(driver_user_id, reviewer_user_id, decision, reason) "
+                "VALUES (%s, %s, %s, %s)",
+                (driver_id, reviewer_id, body.decision, reason),
+            )
+        conn.commit()
+    return {
+        "driver_user_id": driver_id,
+        "driver_approval": body.decision,
+    }

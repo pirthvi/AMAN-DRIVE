@@ -1,0 +1,18 @@
+{
+  "services": {
+    "api": {
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./auth.py",
+          "target": "/app/auth.py",
+          "read_only": true
+        }
+      ],
+      "environment": {
+        "AMAN_DRIVER_ADMIN_IDS": "3",
+        "DEV_TEST_PHONE": "+923362826435"
+      }
+    }
+  }
+}
