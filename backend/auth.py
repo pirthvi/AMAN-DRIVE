@@ -301,6 +301,33 @@ def review_driver(
                 raise _aman_http_error(404, "Driver not found")
             if row[0] != "pending":
                 raise _aman_http_error(409, "Driver already reviewed")
+            from driver_documents import required_documents
+            cur.execute(
+                "SELECT status,revision,submitted_revision,details "
+                "FROM driver_applications WHERE user_id::text=%s FOR UPDATE",
+                (driver_id,)
+            )
+            application = cur.fetchone()
+            if application is None:
+                raise _aman_http_error(409, "Submit application first")
+            app_status, revision, submitted_revision, details = application
+            if app_status != "pending" or submitted_revision != revision:
+                raise _aman_http_error(409, "Current application is not submitted")
+            cur.execute(
+                "SELECT document_type FROM driver_documents WHERE user_id::text=%s",
+                (driver_id,)
+            )
+            uploaded = {item[0] for item in cur.fetchall()}
+            missing = required_documents(details) - uploaded
+            if missing:
+                raise _aman_http_error(
+                    409, {"missing_documents": sorted(missing)}
+                )
+            cur.execute(
+                "UPDATE driver_applications SET status=%s,updated_at=NOW() "
+                "WHERE user_id::text=%s",
+                (body.decision, driver_id)
+            )
             cur.execute(
                 "UPDATE driver_profiles "
                 "SET approval_status = %s, reviewed_at = NOW() "
@@ -309,9 +336,9 @@ def review_driver(
             )
             cur.execute(
                 "INSERT INTO driver_review_audit "
-                "(driver_user_id, reviewer_user_id, decision, reason) "
-                "VALUES (%s, %s, %s, %s)",
-                (driver_id, reviewer_id, body.decision, reason),
+                "(driver_user_id, reviewer_user_id, decision, reason, application_revision) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (driver_id, reviewer_id, body.decision, reason, revision),
             )
         conn.commit()
     return {

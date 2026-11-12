@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "required_uploads": [
+    "cnic_front",
+    "cnic_back",
+    "driving_license_front",
+    "vehicle_registration",
+    "driver_selfie",
+    "vehicle_front",
+    "vehicle_rear"
+  ],
+  "conditional_uploads": {
+    "driving_license_back": "When relevant details appear on the back",
+    "registration_extra_pages": "When registration details span multiple pages",
+    "owner_authorization": "When driver is not the registered owner",
+    "fitness_certificate": "According to verified city and vehicle requirements",
+    "route_permit": "According to verified city and vehicle requirements",
+    "insurance": "According to verified city and vehicle requirements"
+  },
+  "max_file_bytes": 5242880,
+  "verification": {
+    "check_document_expiry": true,
+    "check_identity_consistency": true,
+    "check_license_vehicle_category": true,
+    "check_vehicle_registration_and_plate": true,
+    "ocr_failure_status": "pending_manual_review",
+    "preserve_uploads_on_ocr_failure": true,
+    "require_admin_review": true,
+    "allow_rejected_application_resubmission": true,
+    "private_document_access": true
+  }
+}
