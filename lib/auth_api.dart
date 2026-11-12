@@ -1,0 +1,62 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+class AuthApi {
+  static const baseUrl =
+      String.fromEnvironment('API_BASE_URL');
+
+  static Future<Map<String, dynamic>> requestOtp(
+      String input) async {
+    var phone = input.trim().replaceAll(RegExp(r'[\s()-]'), '');
+    if (phone.startsWith('03')) {
+      phone = '+92${phone.substring(1)}';
+    }
+
+    if (baseUrl.isEmpty) {
+      throw Exception('API_BASE_URL is missing');
+    }
+
+    final response = await http.post(
+      Uri.parse('${baseUrl.replaceAll(RegExp(r'/$'), '')}/auth/request-otp'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'phone': phone}),
+    ).timeout(const Duration(seconds: 15));
+
+    final data = jsonDecode(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        data is Map ? data['detail'].toString() : 'Request failed',
+      );
+    }
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  static Future<Map<String, dynamic>> verifyOtp(
+      String input, String code, String role) async {
+    var phone = input.trim().replaceAll(RegExp(r'[\s()-]'), '');
+    if (phone.startsWith('03')) {
+      phone = '+92${phone.substring(1)}';
+    }
+    if (baseUrl.isEmpty) {
+      throw Exception('API_BASE_URL is missing');
+    }
+
+    final response = await http.post(
+      Uri.parse('${baseUrl.replaceAll(RegExp(r'/$'), '')}/auth/verify-otp'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'phone': phone,
+        'code': code.trim(),
+        'role': role.trim().toLowerCase(),
+      }),
+    ).timeout(const Duration(seconds: 15));
+
+    final data = jsonDecode(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        data is Map ? data['detail'].toString() : 'Verification failed',
+      );
+    }
+    return Map<String, dynamic>.from(data as Map);
+  }
+}

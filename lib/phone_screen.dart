@@ -1,3 +1,5 @@
+import 'otp_screen.dart';
+import 'auth_api.dart';
 import 'package:flutter/material.dart';
 
 class PhoneScreen extends StatefulWidget {
@@ -74,15 +76,31 @@ class _PhoneScreenState extends State<PhoneScreen> {
                     ),
                     const SizedBox(height: 24),
                     FilledButton(
-                      onPressed: () {
-                        if (formKey.currentState!.validate()) {
+                      onPressed: () async {
+                        if (!formKey.currentState!.validate()) return;
+                        try {
+                          final requestedPhone = phoneController.text.trim();
+    final result = await AuthApi.requestOtp(requestedPhone);
+                          if (!context.mounted) return;
+                          final message = result['sms_sent'] == true
+                              ? 'OTP SMS sent.'
+                              : 'Development code generated. No SMS sent.';
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Number format is valid. SMS verification '
-                                'is not available yet.',
-                              ),
-                            ),
+                            SnackBar(content: Text(message)),
+                          );
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => OtpScreen(
+          phone: requestedPhone,
+          role: widget.role.toLowerCase(),
+        ),
+      ),
+    );
+
+                        } catch (error) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('OTP request failed: $error')),
                           );
                         }
                       },

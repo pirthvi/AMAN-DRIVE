@@ -33,3 +33,13 @@ def health():
         ) from None
 
     return {"status": "ok", "database": "connected"}
+
+
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev'],
+    allow_methods=["POST"],
+    allow_headers=["Content-Type"],
+)
