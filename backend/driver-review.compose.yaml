@@ -7,12 +7,33 @@
           "source": "./auth.py",
           "target": "/app/auth.py",
           "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "/workspaces/AMAN-DRIVE/backend/main.py",
+          "target": "/app/main.py",
+          "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "/workspaces/AMAN-DRIVE/backend/driver_documents.py",
+          "target": "/app/driver_documents.py",
+          "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "/workspaces/AMAN-DRIVE/backend/driver_document_rules.json",
+          "target": "/app/driver_document_rules.json",
+          "read_only": true
         }
       ],
       "environment": {
         "AMAN_DRIVER_ADMIN_IDS": "3",
         "DEV_TEST_PHONE": "+923362826435"
       }
+    },
+    "db": {
+      "restart": "unless-stopped"
     }
   }
 }
