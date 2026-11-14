@@ -1,16 +1,15 @@
+import 'driver_application_screen.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'auth_api.dart';
 
 class OtpScreen extends StatefulWidget {
   final String phone;
   final String role;
 
-  const OtpScreen({
-    super.key,
-    required this.phone,
-    required this.role,
-  });
+  const OtpScreen({super.key, required this.phone, required this.role});
 
   @override
   State<OtpScreen> createState() => _OtpScreenState();
@@ -37,10 +36,24 @@ class _OtpScreenState extends State<OtpScreen> {
     });
     try {
       final result = await AuthApi.verifyOtp(
-        widget.phone, _code.text, widget.role,
+        widget.phone,
+        _code.text,
+        widget.role,
       );
       if (!mounted) return;
-      setState(() => _verifiedSession = result);
+      if (widget.role == 'driver') {
+        final token = result['access_token'];
+        if (token is! String || token.trim().isEmpty) {
+          throw Exception('Login token missing. Please sign in again.');
+        }
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => DriverApplicationScreen(accessToken: token),
+          ),
+        );
+      } else {
+        setState(() => _verifiedSession = result);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
@@ -55,7 +68,6 @@ class _OtpScreenState extends State<OtpScreen> {
       appBar: AppBar(title: const Text('Verify your number')),
       body: SafeArea(
         child: ListView(
-         
           padding: const EdgeInsets.all(24),
           children: [
             const SizedBox(height: 24),
@@ -86,9 +98,7 @@ class _OtpScreenState extends State<OtpScreen> {
                   enabled: !_busy,
                   keyboardType: TextInputType.number,
                   autofillHints: const [AutofillHints.oneTimeCode],
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                  ],
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   maxLength: 6,
                   decoration: const InputDecoration(
                     labelText: 'Verification code',
@@ -96,16 +106,14 @@ class _OtpScreenState extends State<OtpScreen> {
                   ),
                   validator: (value) =>
                       RegExp(r'^[0-9]{6}$').hasMatch(value ?? '')
-                          ? null
-                          : 'Enter all 6 digits.',
+                      ? null
+                      : 'Enter all 6 digits.',
                 ),
               ),
               if (_error != null)
                 Text(
                   _error!,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                  ),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               const SizedBox(height: 16),
               FilledButton(

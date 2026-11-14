@@ -1,0 +1,112 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+Future<void> uploadDriverDocument({
+  required String token,
+  required String type,
+  required Uint8List bytes,
+}) async {
+  const base = String.fromEnvironment('API_BASE_URL');
+  if (base.trim().isEmpty) {
+    throw Exception('Server address missing.');
+  }
+  if (token.trim().isEmpty) {
+    throw Exception('Please sign in again.');
+  }
+  if (bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
+    throw Exception('Choose a non-empty file up to 5 MB.');
+  }
+  bool startsWith(List<int> signature) {
+    if (bytes.length < signature.length) return false;
+    for (var i = 0; i < signature.length; i++) {
+      if (bytes[i] != signature[i]) return false;
+    }
+    return true;
+  }
+
+  final supported =
+      startsWith([255, 216, 255]) ||
+      startsWith([137, 80, 78, 71, 13, 10, 26, 10]) ||
+      startsWith([37, 80, 68, 70, 45]);
+  if (!supported) {
+    throw Exception('Choose a JPG, PNG or PDF file.');
+  }
+  final url = Uri.parse(
+    '${base.replaceAll(RegExp(r'/+$'), '')}/driver/documents/${Uri.encodeComponent(type)}',
+  );
+  final response = await http
+      .put(
+        url,
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/octet-stream',
+        },
+        body: bytes,
+      )
+      .timeout(const Duration(seconds: 30));
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw Exception('Upload failed (HTTP ${response.statusCode}).');
+  }
+}
+
+const driverDocumentTypes = <String, String>{
+  'CNIC front': 'cnic_front',
+  'CNIC back': 'cnic_back',
+  'Driving licence front': 'driving_license_front',
+  'Vehicle registration': 'vehicle_registration',
+  'Driver selfie': 'driver_selfie',
+  'Vehicle front photo': 'vehicle_front',
+  'Vehicle rear photo': 'vehicle_rear',
+  'Driving licence back': 'driving_license_back',
+  'Registration extra pages': 'registration_extra_pages',
+  'Vehicle owner authorization': 'owner_authorization',
+};
+
+Future<Uint8List> readDriverDocument(PlatformFile file) async {
+  final data = BytesBuilder(copy: false);
+  await for (final chunk in file.readAsByteStream()) {
+    if (data.length + chunk.length > 5 * 1024 * 1024) {
+      throw Exception('Maximum file size is 5 MB.');
+    }
+    data.add(chunk);
+  }
+  return data.takeBytes();
+}
+
+Future<Map<String, dynamic>> submitDriverApplication(
+  String token,
+  Map<String, dynamic> details,
+) async {
+  const base = String.fromEnvironment('API_BASE_URL');
+  if (base.trim().isEmpty || token.trim().isEmpty) {
+    throw Exception('Server address or login session missing.');
+  }
+  final url = Uri.parse(
+    '${base.replaceAll(RegExp(r'/+$'), '')}/driver/application/submit',
+  );
+  final response = await http
+      .post(
+        url,
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(details),
+      )
+      .timeout(const Duration(seconds: 30));
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw Exception('Submission failed (HTTP ${response.statusCode}).');
+  }
+  final data = jsonDecode(response.body);
+  if (data is! Map<String, dynamic> || data['status'] != 'pending') {
+    throw Exception(
+      'Unexpected submission response. Check application status.',
+    );
+  }
+  return data;
+}
