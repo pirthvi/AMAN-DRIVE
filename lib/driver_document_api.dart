@@ -44,7 +44,7 @@ Future<void> uploadDriverDocument({
         url,
         headers: {
           'Authorization': 'Bearer $token',
-          'Content-Type': 'application/octet-stream',
+          'Content-Type': _uploadContentType(bytes),
         },
         body: bytes,
       )
@@ -109,4 +109,21 @@ Future<Map<String, dynamic>> submitDriverApplication(
     );
   }
   return data;
+}
+
+String _uploadContentType(List<int> bytes) {
+  bool startsWith(List<int> signature) {
+    if (bytes.length < signature.length) return false;
+    for (var i = 0; i < signature.length; i++) {
+      if (bytes[i] != signature[i]) return false;
+    }
+    return true;
+  }
+
+  if (startsWith([0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (startsWith([137, 80, 78, 71, 13, 10, 26, 10])) {
+    return 'image/png';
+  }
+  if (startsWith([37, 80, 68, 70, 45])) return 'application/pdf';
+  throw ArgumentError('Unsupported file: select JPEG, PNG or PDF.');
 }
