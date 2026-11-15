@@ -35,3 +35,20 @@ Database and uploaded files require a separate backup.
 - Flutter ride screens are not connected yet.
 - Port 8082 and document-upload browser checks deferred until tonight.
 - Git commit/push and database/files backup still need verification.
+
+## Pause checkpoint — 2026-11-15
+Confirmed code commit: a23a6b0, pushed to origin/main.
+Ride creation/acceptance and database checks passed.
+Permission tests used simulated login identities.
+Temporary test data was rolled back.
+
+Resume here:
+1. Add customer own-rides and approved-driver available-rides APIs.
+2. Test access permissions and returned ride data.
+3. Connect Flutter ride screens to these APIs.
+4. Verify real login/session flow and concurrent acceptance.
+5. Resume port 8082 and sample document-upload checks.
+6. Verify application submission and Pending status.
+7. Verify database and uploaded-files backups.
+
+Do not repeat migration 006; it is already applied locally.
