@@ -5,6 +5,9 @@ import psycopg
 from fastapi import FastAPI, HTTPException
 
 app = FastAPI(title="AMAN DRIVE API", version="0.1.0")
+
+from rides import router as rides_router
+app.include_router(rides_router)
 app.include_router(auth_router)
 
 from driver_documents import router as documents_router
@@ -37,9 +40,14 @@ def health():
 
 from fastapi.middleware.cors import CORSMiddleware
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev'],
-    allow_methods=["POST"],
-    allow_headers=["Content-Type"],
-)
+app.add_middleware(CORSMiddleware, allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev'], allow_methods=['POST', 'GET', 'PUT'], allow_headers=['Content-Type', 'Authorization'])
+
+
+# Optional local web preview on the API origin.
+import os as _preview_os
+from pathlib import Path as _PreviewPath
+from fastapi.staticfiles import StaticFiles as _PreviewFiles
+
+if _preview_os.environ.get('SERVE_WEB_PREVIEW') == '1':
+    _preview_dir = _PreviewPath(__file__).resolve().parent.parent / 'build' / 'web'
+    app.mount('/', _PreviewFiles(directory=str(_preview_dir), html=True), name='web-preview')
