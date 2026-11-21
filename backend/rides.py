@@ -126,3 +126,67 @@ def accept_ride(
             409, "You already have an active ride"
         ) from None
     return ride
+
+
+@router.get("/{ride_id}")
+def get_ride(ride_id: int, user=Depends(current_user)):
+    roles = user.get("roles", [])
+    approved_driver = "driver" in roles and user.get("driver_approval") == "approved"
+    with connect_db() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, pickup, dropoff, status, created_at, accepted_at, completed_at
+                FROM rides
+                WHERE id = %s
+                  AND ((%s AND customer_user_id = %s)
+                    OR (%s AND driver_user_id = %s))
+                """,
+                (ride_id, "customer" in roles, user["user_id"],
+                 approved_driver, user["user_id"]),
+            )
+            ride = cur.fetchone()
+    if ride is None:
+        raise HTTPException(404, "Ride not found")
+    return ride
+
+
+@router.post("/{ride_id}/start")
+def start_ride(ride_id: int, user=Depends(require_approved_driver)):
+    return advance_ride(ride_id, user["user_id"], "accepted", "in_progress")
+
+
+@router.post("/{ride_id}/complete")
+def complete_ride(ride_id: int, user=Depends(require_approved_driver)):
+    return advance_ride(ride_id, user["user_id"], "in_progress", "completed")
+
+
+def advance_ride(ride_id, driver_id, previous, target):
+    with connect_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT status FROM rides
+                WHERE id = %s AND driver_user_id = %s
+                FOR UPDATE
+                """,
+                (ride_id, driver_id),
+            )
+            ride = cur.fetchone()
+            if ride is None:
+                raise HTTPException(404, "Ride not found")
+            if ride[0] == target:
+                return {"status": target}
+            if ride[0] != previous:
+                raise HTTPException(409, "Ride cannot move to that status")
+            cur.execute(
+                """
+                UPDATE rides
+                SET status = %s,
+                    completed_at = CASE WHEN %s = 'completed' THEN now()
+                                        ELSE completed_at END
+                WHERE id = %s
+                """,
+                (target, target, ride_id),
+            )
+    return {"status": target}

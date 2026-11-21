@@ -68,3 +68,4 @@ Do not repeat migration 006; it is already applied locally.
 - Driver sign-in now checks the persisted application status. Chromium verified that a returning driver with a pending application sees the review status instead of the blank form.
 - Verified in Chromium that a pending driver can refresh the status after admin approval and open Available rides in the existing session.
 - Added a private assigned-rides list for approved drivers. Chromium verified that an accepted ride moves to this list and remains visible after signing in again.
+- Added shared ride details. Chromium verified that the assigned driver can start and complete the ride and the customer can refresh to see both states. PostgreSQL integration checks covered access, transition order, repeated actions, and rebooking after completion.

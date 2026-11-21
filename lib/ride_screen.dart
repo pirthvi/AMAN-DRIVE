@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'ride_api.dart';
+import 'ride_detail_screen.dart';
 
 class RideScreen extends StatefulWidget {
   const RideScreen({super.key, required this.api, required this.driver});
@@ -141,6 +142,19 @@ class _RideScreenState extends State<RideScreen> {
     );
   }
 
+  Future<void> _openRide(int id) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => RideDetailScreen(
+          api: widget.api,
+          rideId: id,
+          driver: widget.driver,
+        ),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
   Widget _rideList(
     Future<List<Map<String, dynamic>>> future, {
     required String emptyMessage,
@@ -177,7 +191,11 @@ class _RideScreenState extends State<RideScreen> {
                                 ),
                           child: const Text('Accept'),
                         )
-                      : null,
+                      : IconButton(
+                          tooltip: 'Ride details',
+                          onPressed: () => _openRide(ride['id'] as int),
+                          icon: const Icon(Icons.chevron_right),
+                        ),
                 ),
               ),
           ],
