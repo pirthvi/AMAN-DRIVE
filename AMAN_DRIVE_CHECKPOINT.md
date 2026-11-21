@@ -65,3 +65,4 @@ Do not repeat migration 006; it is already applied locally.
 - Tested a full PostgreSQL custom-format dump and restored it into a separate empty database. Test account roles, the pending application, all seven JPEGs (including their bytes and hashes), and a ride matched after restore. A new ride received a higher ID.
 - Driver documents uploaded through the current API are stored in PostgreSQL, so the full database dump contains those files.
 - No original database container, volume, or backup archive was available in this workspace. The original backup and restore remain unverified.
+- Driver sign-in now checks the persisted application status. Chromium verified that a returning driver with a pending application sees the review status instead of the blank form.

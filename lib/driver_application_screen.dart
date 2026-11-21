@@ -114,6 +114,24 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   bool extraPages = false, owned = true;
   String vehicle = 'bike';
 
+  Future<String>? _applicationStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    final token = widget.accessToken;
+    if (token != null && token.isNotEmpty) {
+      _applicationStatus = fetchDriverApplicationStatus(token);
+    }
+  }
+
+  void _retryStatus() {
+    final status = fetchDriverApplicationStatus(widget.accessToken!);
+    setState(() {
+      _applicationStatus = status;
+    });
+  }
+
   @override
   void dispose() {
     for (final controller in fields.values) {
@@ -319,8 +337,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
             'City: ${fields['city']!.text.trim()}\n\n'
             '${documents.length} documents required:\n\n'
             '${documents.join('\n')}\n\n'
-            'Preview only. Documents have not been uploaded '
-            'and the application has not been submitted.',
+            'Review your details before submitting.',
           ),
         ),
         actions: [
@@ -346,33 +363,75 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   @override
   Widget build(BuildContext context) {
     if (_submitting || _submitted) {
-      return PopScope(
-        canPop: !_submitting,
-        child: Scaffold(
-          appBar: AppBar(title: const Text('Driver application')),
-          body: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_submitting) const CircularProgressIndicator(),
-                  if (_submitted)
-                    const Icon(
-                      Icons.check_circle,
-                      size: 64,
-                      color: Colors.green,
-                    ),
-                  const SizedBox(height: 20),
-                  Text(_submissionMessage ?? '', textAlign: TextAlign.center),
-                ],
-              ),
+      return _statusScreen(_submissionMessage ?? '', loading: _submitting);
+    }
+
+    final status = _applicationStatus;
+    if (status == null) return _buildForm();
+
+    return FutureBuilder<String>(
+      future: status,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return _statusScreen('Checking application status...', loading: true);
+        }
+        if (snapshot.hasError) {
+          return _statusScreen(
+            'Could not check application status. ${snapshot.error}',
+            retry: _retryStatus,
+          );
+        }
+        switch (snapshot.requireData) {
+          case 'pending':
+            return _statusScreen(
+              'Application submitted. Awaiting manual review.',
+            );
+          case 'approved':
+            return _statusScreen(
+              'Application approved. Sign in again to view rides.',
+            );
+          case 'draft':
+          case 'rejected':
+            return _buildForm();
+          default:
+            return _statusScreen(
+              'Unknown application status.',
+              retry: _retryStatus,
+            );
+        }
+      },
+    );
+  }
+
+  Widget _statusScreen(
+    String message, {
+    bool loading = false,
+    VoidCallback? retry,
+  }) {
+    return PopScope(
+      canPop: !_submitting,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Driver application')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (loading) const CircularProgressIndicator(),
+                const SizedBox(height: 20),
+                Text(message, textAlign: TextAlign.center),
+                if (retry != null)
+                  TextButton(onPressed: retry, child: const Text('Retry')),
+              ],
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
 
+  Widget _buildForm() {
     return Scaffold(
       bottomNavigationBar: _submissionMessage == null
           ? null

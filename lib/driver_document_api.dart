@@ -78,6 +78,27 @@ Future<Uint8List> readDriverDocument(PlatformFile file) async {
   return data.takeBytes();
 }
 
+Future<String> fetchDriverApplicationStatus(String token) async {
+  const base = String.fromEnvironment('API_BASE_URL');
+  if (base.trim().isEmpty || token.trim().isEmpty) {
+    throw Exception('Server address or login session missing.');
+  }
+  final url = Uri.parse(
+    '${base.replaceAll(RegExp(r'/+$'), '')}/driver/application',
+  );
+  final response = await http
+      .get(url, headers: {'Authorization': 'Bearer $token'})
+      .timeout(const Duration(seconds: 15));
+  if (response.statusCode != 200) {
+    throw Exception('Status check failed (HTTP ${response.statusCode}).');
+  }
+  final data = jsonDecode(response.body);
+  if (data is! Map<String, dynamic> || data['status'] is! String) {
+    throw Exception('Unexpected application status response.');
+  }
+  return data['status'] as String;
+}
+
 Future<Map<String, dynamic>> submitDriverApplication(
   String token,
   Map<String, dynamic> details,
