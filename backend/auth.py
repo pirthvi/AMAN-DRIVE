@@ -1,8 +1,11 @@
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 import psycopg
 from fastapi import APIRouter, HTTPException
@@ -31,20 +34,41 @@ def connect_db():
     )
 
 
-def require_development():
-    if (
-        os.getenv("AUTH_MODE") != "development"
-        or not os.getenv("AUTH_SECRET")
-    ):
+def require_auth_mode():
+    mode = os.getenv("AUTH_MODE")
+    if mode not in ("development", "spext") or not os.getenv("AUTH_SECRET"):
         raise HTTPException(503, "SMS sign-in is not configured")
+    return mode
 
 
-def code_digest(phone, code):
+def code_digest(phone, code, mode):
+    purpose = "otp" if mode == "development" else "otp:spext"
     return hmac.new(
         os.environ["AUTH_SECRET"].encode(),
-        f"otp:{phone}:{code}".encode(),
+        f"{purpose}:{phone}:{code}".encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def send_spext_otp(phone, code, api_key, key_field):
+    request = Request(
+        "https://api.veevotech.com/v3/sendsms",
+        data=json.dumps({
+            key_field: api_key,
+            "receivernum": phone,
+            "textmessage": f"Your AMAN DRIVE verification code is {code}. It expires in 3 minutes.",
+            "sendernum": "Default",
+        }).encode(),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=8) as response:
+            result = json.loads(response.read(65536))
+    except (URLError, OSError, ValueError):
+        raise HTTPException(502, "Could not send verification SMS") from None
+    if not isinstance(result, dict) or result.get("STATUS") != "SUCCESSFUL":
+        raise HTTPException(502, "Could not send verification SMS")
 
 
 class PhoneRequest(BaseModel):
@@ -53,11 +77,17 @@ class PhoneRequest(BaseModel):
 
 @router.post("/request-otp")
 def request_otp(body: PhoneRequest):
-    require_development()
-    if body.phone != os.getenv("DEV_TEST_PHONE"):
+    mode = require_auth_mode()
+    if mode == "development" and body.phone != os.getenv("DEV_TEST_PHONE"):
         raise HTTPException(
             403, "Development mode accepts only the configured test number"
         )
+
+    if mode == "spext":
+        api_key = os.getenv("SPEXT_API_KEY", "").strip()
+        key_field = os.getenv("SPEXT_API_KEY_FIELD", "hash").strip()
+        if not api_key or key_field not in ("hash", "apikey"):
+            raise HTTPException(503, "SMS sign-in is not configured")
 
     code = f"{secrets.randbelow(1000000):06d}"
     with connect_db() as conn:
@@ -81,22 +111,25 @@ def request_otp(body: PhoneRequest):
                    OR otp_challenges.expires_at <= NOW())
             RETURNING phone
             """,
-            (body.phone, code_digest(body.phone, code)),
+            (body.phone, code_digest(body.phone, code, mode)),
         ).fetchone()
 
-    if row is None:
-        raise HTTPException(
-            429,
-            "Please wait before requesting another code",
-            headers={"Retry-After": "60"},
-        )
+        if row is None:
+            raise HTTPException(
+                429,
+                "Please wait before requesting another code",
+                headers={"Retry-After": "60"},
+            )
+        if mode == "spext":
+            send_spext_otp(body.phone, code, api_key, key_field)
 
-    logger.warning("DEVELOPMENT TEST OTP: %s", code)
+    if mode == "development":
+        logger.warning("DEVELOPMENT TEST OTP: %s", code)
     return {
-        "status": "development_code_generated",
+        "status": "sms_sent" if mode == "spext" else "development_code_generated",
         "expires_in": 180,
         "resend_after": 60,
-        "sms_sent": False,
+        "sms_sent": mode == "spext",
     }
 
 from typing import Literal
@@ -111,13 +144,14 @@ class VerifyRequest(PhoneRequest):
 
 
 def token_digest(token):
-    return hashlib.sha256(token.encode()).hexdigest()
+    value = f"spext:{token}" if os.getenv("AUTH_MODE") == "spext" else token
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 @router.post("/verify-otp")
 def verify_otp(body: VerifyRequest):
-    require_development()
-    if body.phone != os.getenv("DEV_TEST_PHONE"):
+    mode = require_auth_mode()
+    if mode == "development" and body.phone != os.getenv("DEV_TEST_PHONE"):
         raise HTTPException(403, "Use the configured development test number")
 
     result = None
@@ -138,7 +172,7 @@ def verify_otp(body: VerifyRequest):
             and challenge[3] is None
         ):
             if not hmac.compare_digest(
-                challenge[0], code_digest(body.phone, body.code)
+                challenge[0], code_digest(body.phone, body.code, mode)
             ):
                 conn.execute(
                     """
@@ -191,7 +225,7 @@ def verify_otp(body: VerifyRequest):
                     (token_digest(token), user_id),
                 )
                 result = {
-                    "mode": "development",
+                    "mode": mode,
                     "access_token": token,
                     "token_type": "bearer",
                     "expires_in": 86400,
@@ -212,7 +246,7 @@ bearer = HTTPBearer(auto_error=False)
 def current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
 ):
-    require_development()
+    mode = require_auth_mode()
     if credentials is None:
         raise HTTPException(
             401, "Sign in required",
@@ -244,7 +278,7 @@ def current_user(
         ).fetchone()
 
     return {
-        "mode": "development",
+        "mode": mode,
         "user_id": user[0],
         "phone": user[1],
         "roles": [row[0] for row in roles],
