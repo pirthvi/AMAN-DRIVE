@@ -51,6 +51,22 @@ def list_available_rides(user=Depends(require_approved_driver)):
             return cur.fetchall()
 
 
+@router.get("/assigned")
+def list_assigned_rides(user=Depends(require_approved_driver)):
+    with connect_db() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, pickup, dropoff, status, created_at, accepted_at
+                FROM rides
+                WHERE driver_user_id = %s
+                ORDER BY accepted_at DESC NULLS LAST, id DESC
+                """,
+                (user["user_id"],),
+            )
+            return cur.fetchall()
+
+
 @router.post("", status_code=201)
 def create_ride(body: RideRequest, user=Depends(current_user)):
     if "customer" not in user.get("roles", []):

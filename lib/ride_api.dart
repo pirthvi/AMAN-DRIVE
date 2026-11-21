@@ -14,6 +14,11 @@ class RideApi {
     return (data as List).cast<Map<String, dynamic>>();
   }
 
+  Future<List<Map<String, dynamic>>> listAssigned() async {
+    final data = await _send('/rides/assigned');
+    return (data as List).cast<Map<String, dynamic>>();
+  }
+
   Future<void> request(String pickup, String dropoff) async {
     await _send('/rides', body: {'pickup': pickup, 'dropoff': dropoff});
   }

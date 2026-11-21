@@ -13,6 +13,10 @@ class _RideApi extends RideApi {
       rides.where((ride) => !driver || ride['status'] == 'requested').toList();
 
   @override
+  Future<List<Map<String, dynamic>>> listAssigned() async =>
+      rides.where((ride) => ride['status'] == 'accepted').toList();
+
+  @override
   Future<void> request(String pickup, String dropoff) async {
     rides.add({
       'id': 1,
@@ -52,18 +56,32 @@ void main() {
     expect(find.text('requested'), findsOneWidget);
   });
 
-  testWidgets('Accepting a ride refreshes the driver list', (tester) async {
-    final api = _RideApi();
-    await api.request('Station', 'Airport');
-    await tester.pumpWidget(
-      MaterialApp(home: RideScreen(api: api, driver: true)),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'An accepted ride moves to My assigned rides and survives reopening',
+    (tester) async {
+      final api = _RideApi();
+      await api.request('Station', 'Airport');
+      await tester.pumpWidget(
+        MaterialApp(home: RideScreen(api: api, driver: true)),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Accept'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Accept'));
+      await tester.pumpAndSettle();
 
-    expect(api.rides.single['status'], 'accepted');
-    expect(find.text('No available rides.'), findsOneWidget);
-  });
+      expect(api.rides.single['status'], 'accepted');
+      expect(find.text('No available rides.'), findsOneWidget);
+      expect(find.text('My assigned rides'), findsOneWidget);
+      expect(find.text('Station → Airport'), findsOneWidget);
+      expect(find.text('Accept'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(home: RideScreen(api: api, driver: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Station → Airport'), findsOneWidget);
+      expect(find.text('accepted'), findsOneWidget);
+    },
+  );
 }

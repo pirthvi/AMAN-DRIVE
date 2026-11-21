@@ -17,12 +17,14 @@ class _RideScreenState extends State<RideScreen> {
   final _pickup = TextEditingController();
   final _dropoff = TextEditingController();
   late Future<List<Map<String, dynamic>>> _rides;
+  Future<List<Map<String, dynamic>>>? _assignedRides;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _rides = widget.api.list(driver: widget.driver);
+    if (widget.driver) _assignedRides = widget.api.listAssigned();
   }
 
   @override
@@ -34,8 +36,10 @@ class _RideScreenState extends State<RideScreen> {
 
   void _reload() {
     final rides = widget.api.list(driver: widget.driver);
+    final assignedRides = widget.driver ? widget.api.listAssigned() : null;
     setState(() {
       _rides = rides;
+      _assignedRides = assignedRides;
     });
   }
 
@@ -82,7 +86,7 @@ class _RideScreenState extends State<RideScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.driver ? 'Available rides' : 'My rides'),
+        title: Text(widget.driver ? 'Driver rides' : 'My rides'),
         actions: [
           IconButton(
             onPressed: _saving ? null : _reload,
@@ -112,52 +116,73 @@ class _RideScreenState extends State<RideScreen> {
               ),
               const SizedBox(height: 24),
             ],
-            FutureBuilder<List<Map<String, dynamic>>>(
-              future: _rides,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return Text('Could not load rides. ${snapshot.error}');
-                }
-                final rides = snapshot.requireData;
-                if (rides.isEmpty) {
-                  return Text(
-                    widget.driver ? 'No available rides.' : 'No rides yet.',
-                  );
-                }
-                return Column(
-                  children: [
-                    for (final ride in rides)
-                      Card(
-                        child: ListTile(
-                          title: Text('${ride['pickup']} → ${ride['dropoff']}'),
-                          subtitle: Text(
-                            (ride['status'] as String).replaceAll('_', ' '),
-                          ),
-                          trailing: widget.driver
-                              ? TextButton(
-                                  onPressed: _saving
-                                      ? null
-                                      : () => _save(
-                                          () => widget.api.accept(
-                                            ride['id'] as int,
-                                          ),
-                                          'Ride accepted.',
-                                        ),
-                                  child: const Text('Accept'),
-                                )
-                              : null,
-                        ),
-                      ),
-                  ],
-                );
-              },
+            if (_assignedRides case final assignedRides?) ...[
+              Text(
+                'My assigned rides',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              _rideList(assignedRides, emptyMessage: 'No assigned rides yet.'),
+              const SizedBox(height: 24),
+              Text(
+                'Available rides',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ],
+            _rideList(
+              _rides,
+              emptyMessage: widget.driver
+                  ? 'No available rides.'
+                  : 'No rides yet.',
+              canAccept: widget.driver,
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _rideList(
+    Future<List<Map<String, dynamic>>> future, {
+    required String emptyMessage,
+    bool canAccept = false,
+  }) {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Text('Could not load rides. ${snapshot.error}');
+        }
+        final rides = snapshot.requireData;
+        if (rides.isEmpty) return Text(emptyMessage);
+
+        return Column(
+          children: [
+            for (final ride in rides)
+              Card(
+                child: ListTile(
+                  title: Text('${ride['pickup']} → ${ride['dropoff']}'),
+                  subtitle: Text(
+                    (ride['status'] as String).replaceAll('_', ' '),
+                  ),
+                  trailing: canAccept
+                      ? TextButton(
+                          onPressed: _saving
+                              ? null
+                              : () => _save(
+                                  () => widget.api.accept(ride['id'] as int),
+                                  'Ride accepted.',
+                                ),
+                          child: const Text('Accept'),
+                        )
+                      : null,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
