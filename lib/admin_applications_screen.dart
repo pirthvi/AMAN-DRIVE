@@ -1,9 +1,7 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
-import 'auth_api.dart';
+import 'admin_application_review_screen.dart';
+import 'admin_driver_api.dart';
 
 class AdminApplicationsScreen extends StatefulWidget {
   const AdminApplicationsScreen({super.key, required this.token});
@@ -16,34 +14,27 @@ class AdminApplicationsScreen extends StatefulWidget {
 }
 
 class _AdminApplicationsScreenState extends State<AdminApplicationsScreen> {
+  late final _api = AdminDriverApi(widget.token);
   late Future<List<Map<String, dynamic>>> _applications;
 
   @override
   void initState() {
     super.initState();
-    _applications = _load();
+    _applications = _api.listPending();
   }
 
-  Future<List<Map<String, dynamic>>> _load() async {
-    final base = AuthApi.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    if (base.isEmpty) throw Exception('Server address missing.');
-    final response = await http
-        .get(
-          Uri.parse('$base/admin/drivers/applications'),
-          headers: {'Authorization': 'Bearer ${widget.token}'},
-        )
-        .timeout(const Duration(seconds: 15));
-    if (response.statusCode == 403) {
-      throw Exception('Admin permission required.');
-    }
-    if (response.statusCode != 200) {
-      throw Exception('Request failed (HTTP ${response.statusCode}).');
-    }
-    return (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
+  Future<void> _openApplication(int driverId) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            AdminApplicationReviewScreen(api: _api, driverId: driverId),
+      ),
+    );
+    if (mounted) _refresh();
   }
 
   void _refresh() {
-    final applications = _load();
+    final applications = _api.listPending();
     setState(() {
       _applications = applications;
     });
@@ -91,6 +82,9 @@ class _AdminApplicationsScreenState extends State<AdminApplicationsScreen> {
                       name ?? 'Driver #${application['driver_user_id']}',
                     ),
                     subtitle: Text(city ?? 'City unavailable'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        _openApplication(application['driver_user_id'] as int),
                   ),
                 );
               },

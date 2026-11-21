@@ -273,6 +273,7 @@ class DriverReviewRequest(_ReviewModel):
     decision: _ReviewLiteral["approved", "rejected"]
     reason: str = _ReviewField(min_length=3, max_length=500)
     documents_reviewed: bool = False
+    expected_revision: int | None = _ReviewField(default=None, ge=0)
 
 @router.post("/admin/drivers/{driver_id}/review")
 def review_driver(
@@ -315,6 +316,8 @@ def review_driver(
             app_status, revision, submitted_revision, details = application
             if app_status != "pending" or submitted_revision != revision:
                 raise _aman_http_error(409, "Current application is not submitted")
+            if body.expected_revision is not None and body.expected_revision != revision:
+                raise _aman_http_error(409, "Application changed. Reopen it before reviewing.")
             cur.execute(
                 "SELECT document_type FROM driver_documents WHERE user_id::text=%s",
                 (driver_id,)

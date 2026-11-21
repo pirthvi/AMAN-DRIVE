@@ -70,3 +70,4 @@ Do not repeat migration 006; it is already applied locally.
 - Added a private assigned-rides list for approved drivers. Chromium verified that an accepted ride moves to this list and remains visible after signing in again.
 - Added shared ride details. Chromium verified that the assigned driver can start and complete the ride and the customer can refresh to see both states. PostgreSQL integration checks covered access, transition order, repeated actions, and rebooking after completion.
 - Added the pending driver applications list. Chromium verified the admin entry point after OTP login, pending rows, refresh, and denial of unauthenticated and regular-driver API access.
+- Added the admin application review page. Chromium verified private JPEG preview and PDF download, approval and rejection, and queue refresh. The database recorded both decisions and the API denied forbidden reads and stale reviews.
