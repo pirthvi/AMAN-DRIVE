@@ -52,3 +52,16 @@ Resume here:
 7. Verify database and uploaded-files backups.
 
 Do not repeat migration 006; it is already applied locally.
+
+## Cloud workspace checkpoint — 2026-11-21
+
+- Added customer own-rides and approved-driver available-rides APIs and connected them to Flutter.
+- Verified development OTP sign-in for both roles in Chromium, then requested and accepted a ride. Refreshing the customer list showed the accepted status.
+- Verified simultaneous acceptance against a disposable PostgreSQL database. One driver received HTTP 200 and the other received HTTP 409.
+- Flutter web build, analysis and three widget tests passed. The browser verification used local CanvasKit assets.
+- Changes are in the cloud working copy and have not been pushed to GitHub.
+- Verified all seven required driver document uploads in Chromium using a synthetic JPG. The API accepted each upload as image/jpeg.
+- Submitted the driver application in Chromium. The confirmation screen displayed “Awaiting manual review” and the disposable PostgreSQL database recorded pending status for the application and driver profile.
+- Tested a full PostgreSQL custom-format dump and restored it into a separate empty database. Test account roles, the pending application, all seven JPEGs (including their bytes and hashes), and a ride matched after restore. A new ride received a higher ID.
+- Driver documents uploaded through the current API are stored in PostgreSQL, so the full database dump contains those files.
+- No original database container, volume, or backup archive was available in this workspace. The original backup and restore remain unverified.

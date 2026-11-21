@@ -1,9 +1,10 @@
-import 'driver_application_screen.dart';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_api.dart';
+import 'driver_application_screen.dart';
+import 'ride_api.dart';
+import 'ride_screen.dart';
 
 class OtpScreen extends StatefulWidget {
   final String phone;
@@ -20,7 +21,7 @@ class _OtpScreenState extends State<OtpScreen> {
   final _form = GlobalKey<FormState>();
   bool _busy = false;
   String? _error;
-  Map<String, dynamic>? _verifiedSession;
+  RideApi? _session;
 
   @override
   void dispose() {
@@ -29,37 +30,44 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Future<void> _verify() async {
-    if (_busy || !_form.currentState!.validate()) return;
+    if (_busy || (_session == null && !_form.currentState!.validate())) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final result = await AuthApi.verifyOtp(
-        widget.phone,
-        _code.text,
-        widget.role,
-      );
+      final api = _session ?? await _verifySession();
       if (!mounted) return;
-      if (widget.role == 'driver') {
-        final token = result['access_token'];
-        if (token is! String || token.trim().isEmpty) {
-          throw Exception('Login token missing. Please sign in again.');
-        }
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (_) => DriverApplicationScreen(accessToken: token),
-          ),
-        );
-      } else {
-        setState(() => _verifiedSession = result);
-      }
+      _session = api;
+      final driver = widget.role == 'driver';
+      final approved = driver && await api.isApprovedDriver();
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => driver && !approved
+              ? DriverApplicationScreen(accessToken: api.token)
+              : RideScreen(api: api, driver: driver),
+        ),
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<RideApi> _verifySession() async {
+    final result = await AuthApi.verifyOtp(
+      widget.phone,
+      _code.text,
+      widget.role,
+    );
+    final token = result['access_token'];
+    if (token is! String || token.trim().isEmpty) {
+      throw Exception('Login token missing. Please sign in again.');
+    }
+    return RideApi(token);
   }
 
   @override
@@ -72,20 +80,14 @@ class _OtpScreenState extends State<OtpScreen> {
           children: [
             const SizedBox(height: 24),
             Icon(
-              _verifiedSession == null
+              _session == null
                   ? Icons.lock_outline
                   : Icons.check_circle_outline,
               size: 72,
               color: const Color(0xFF087F63),
             ),
             const SizedBox(height: 24),
-            if (_verifiedSession != null)
-              const Text(
-                'Your phone number has been verified.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 24),
-              )
-            else ...[
+            if (_session == null) ...[
               Text(
                 'Enter the 6-digit code for ${widget.phone}',
                 style: const TextStyle(fontSize: 22),
@@ -110,17 +112,21 @@ class _OtpScreenState extends State<OtpScreen> {
                       : 'Enter all 6 digits.',
                 ),
               ),
-              if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _busy ? null : _verify,
-                child: Text(_busy ? 'Verifying...' : 'Verify code'),
-              ),
             ],
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _busy ? null : _verify,
+              child: Text(
+                _busy
+                    ? 'Verifying...'
+                    : (_session == null ? 'Verify code' : 'Retry'),
+              ),
+            ),
           ],
         ),
       ),

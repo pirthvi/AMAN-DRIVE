@@ -1,0 +1,69 @@
+import 'package:aman_drive/ride_api.dart';
+import 'package:aman_drive/ride_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _RideApi extends RideApi {
+  _RideApi() : super('test-session');
+
+  final rides = <Map<String, dynamic>>[];
+
+  @override
+  Future<List<Map<String, dynamic>>> list({required bool driver}) async =>
+      rides.where((ride) => !driver || ride['status'] == 'requested').toList();
+
+  @override
+  Future<void> request(String pickup, String dropoff) async {
+    rides.add({
+      'id': 1,
+      'pickup': pickup,
+      'dropoff': dropoff,
+      'status': 'requested',
+    });
+  }
+
+  @override
+  Future<void> accept(int id) async {
+    rides.singleWhere((ride) => ride['id'] == id)['status'] = 'accepted';
+  }
+}
+
+void main() {
+  testWidgets('Customer can request a ride and see it in My rides', (
+    tester,
+  ) async {
+    final api = _RideApi();
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: false)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Request ride'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter Pickup.'), findsOneWidget);
+    expect(api.rides, isEmpty);
+
+    await tester.enterText(find.byType(TextFormField).at(0), ' Station ');
+    await tester.enterText(find.byType(TextFormField).at(1), ' Airport ');
+    await tester.tap(find.text('Request ride'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Station → Airport'), findsOneWidget);
+    expect(find.text('requested'), findsOneWidget);
+  });
+
+  testWidgets('Accepting a ride refreshes the driver list', (tester) async {
+    final api = _RideApi();
+    await api.request('Station', 'Airport');
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: true)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Accept'));
+    await tester.pumpAndSettle();
+
+    expect(api.rides.single['status'], 'accepted');
+    expect(find.text('No available rides.'), findsOneWidget);
+  });
+}

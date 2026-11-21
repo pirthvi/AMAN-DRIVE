@@ -15,6 +15,42 @@ class RideRequest(BaseModel):
     pickup: str = Field(min_length=1, max_length=500)
     dropoff: str = Field(min_length=1, max_length=500)
 
+@router.get("/mine")
+def list_own_rides(user=Depends(current_user)):
+    if "customer" not in user.get("roles", []):
+        raise HTTPException(403, "Customer account required")
+
+    with connect_db() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT " + COLUMNS + """
+                FROM rides
+                WHERE customer_user_id = %s
+                ORDER BY created_at DESC, id DESC
+                """,
+                (user["user_id"],),
+            )
+            return cur.fetchall()
+
+
+@router.get("/available")
+def list_available_rides(user=Depends(require_approved_driver)):
+    with connect_db() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, pickup, dropoff, status, created_at
+                FROM rides
+                WHERE status = 'requested'
+                  AND driver_user_id IS NULL
+                  AND customer_user_id <> %s
+                ORDER BY created_at ASC, id ASC
+                """,
+                (user["user_id"],),
+            )
+            return cur.fetchall()
+
+
 @router.post("", status_code=201)
 def create_ride(body: RideRequest, user=Depends(current_user)):
     if "customer" not in user.get("roles", []):
