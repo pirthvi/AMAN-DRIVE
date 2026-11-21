@@ -3,7 +3,7 @@ import json
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
-from auth import connect_db, current_user
+from auth import can_review_drivers, connect_db, current_user
 
 router = APIRouter(prefix="/driver", tags=["Driver documents"])
 RULES = json.loads(
@@ -119,17 +119,37 @@ def list_documents(user: dict = Depends(current_user)):
     ], "required": RULES["required_uploads"]}
 
 
-import os
 from fastapi import Response
 
 admin_router = APIRouter(prefix="/admin/drivers", tags=["Driver review"])
 
 def require_document_admin(user):
-    allowed = {v.strip() for v in
-               os.getenv("AMAN_DRIVER_ADMIN_IDS", "").split(",")
-               if v.strip()}
-    if str(user["user_id"]) not in allowed:
+    if not can_review_drivers(user["user_id"]):
         raise HTTPException(403, "Admin permission required")
+
+@admin_router.get("/applications")
+def list_pending_applications(user: dict = Depends(current_user)):
+    require_document_admin(user)
+    with connect_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, details->>'full_name', details->>'city', submitted_at
+                FROM driver_applications
+                WHERE status = 'pending'
+                  AND submitted_revision = revision
+                  AND user_id <> %s
+                ORDER BY submitted_at ASC NULLS LAST, user_id ASC
+                """,
+                (user["user_id"],),
+            )
+            rows = cur.fetchall()
+    return [
+        {"driver_user_id": uid, "full_name": name,
+         "city": city, "submitted_at": submitted_at}
+        for uid, name, city, submitted_at in rows
+    ]
+
 
 def read_private_document(uid, document_type):
     if document_type not in TYPES:

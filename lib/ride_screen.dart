@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 
+import 'admin_applications_screen.dart';
 import 'ride_api.dart';
 import 'ride_detail_screen.dart';
 
 class RideScreen extends StatefulWidget {
-  const RideScreen({super.key, required this.api, required this.driver});
+  const RideScreen({
+    super.key,
+    required this.api,
+    required this.driver,
+    this.canReviewDrivers = false,
+  });
 
   final RideApi api;
   final bool driver;
+  final bool canReviewDrivers;
 
   @override
   State<RideScreen> createState() => _RideScreenState();
@@ -89,6 +96,16 @@ class _RideScreenState extends State<RideScreen> {
       appBar: AppBar(
         title: Text(widget.driver ? 'Driver rides' : 'My rides'),
         actions: [
+          if (widget.canReviewDrivers)
+            TextButton(
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      AdminApplicationsScreen(token: widget.api.token),
+                ),
+              ),
+              child: const Text('Driver applications'),
+            ),
           IconButton(
             onPressed: _saving ? null : _reload,
             icon: const Icon(Icons.refresh),

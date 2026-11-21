@@ -12,6 +12,15 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 logger = logging.getLogger("uvicorn.error")
 
 
+def can_review_drivers(user_id):
+    allowed = {
+        value.strip()
+        for value in os.getenv("AMAN_DRIVER_ADMIN_IDS", "").split(",")
+        if value.strip()
+    }
+    return str(user_id) in allowed
+
+
 def connect_db():
     return psycopg.connect(
         host="db",
@@ -188,6 +197,7 @@ def verify_otp(body: VerifyRequest):
                     "expires_in": 86400,
                     "user_id": user_id,
                     "selected_role": body.role,
+                    "can_review_drivers": can_review_drivers(user_id),
                 }
 
     if result is None:
@@ -255,7 +265,6 @@ def require_approved_driver(
     return user
 
 
-import os as _review_os
 from typing import Literal as _ReviewLiteral
 from pydantic import BaseModel as _ReviewModel
 from pydantic import Field as _ReviewField
@@ -271,15 +280,8 @@ def review_driver(
     body: DriverReviewRequest,
     reviewer: dict = _aman_depends(current_user),
 ):
-    allowed = {
-        value.strip()
-        for value in _review_os.getenv(
-            "AMAN_DRIVER_ADMIN_IDS", ""
-        ).split(",")
-        if value.strip()
-    }
     reviewer_id = str(reviewer["user_id"])
-    if reviewer_id not in allowed:
+    if not can_review_drivers(reviewer_id):
         raise _aman_http_error(403, "Admin permission required")
     if driver_id == reviewer_id:
         raise _aman_http_error(403, "Self-review is not allowed")
