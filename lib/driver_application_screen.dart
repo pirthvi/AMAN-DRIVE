@@ -1,4 +1,6 @@
 import 'driver_document_api.dart';
+import 'ride_api.dart';
+import 'ride_screen.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -275,7 +277,6 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   };
 
   bool _submitting = false;
-  bool _submitted = false;
   String? _submissionMessage;
 
   String? get submissionProblem {
@@ -294,7 +295,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   }
 
   Future<void> submitApplication() async {
-    if (_submitting || _submitted) return;
+    if (_submitting) return;
     if (!form.currentState!.validate()) return;
     final problem = submissionProblem;
     if (problem != null) {
@@ -304,14 +305,14 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     final details = applicationDetails();
     setState(() {
       _submitting = true;
-      _submissionMessage = 'Submitting application...';
+      _submissionMessage = null;
     });
     try {
       await submitDriverApplication(widget.accessToken!, details);
       if (!mounted) return;
       setState(() {
-        _submitted = true;
-        _submissionMessage = 'Application submitted. Awaiting manual review.';
+        _applicationStatus = Future.value('pending');
+        _submissionMessage = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -342,7 +343,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
         ),
         actions: [
           FilledButton(
-            onPressed: _submitting || _submitted
+            onPressed: _submitting
                 ? null
                 : () {
                     Navigator.of(context).pop();
@@ -362,8 +363,8 @@ class _DriverFormState extends State<DriverApplicationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_submitting || _submitted) {
-      return _statusScreen(_submissionMessage ?? '', loading: _submitting);
+    if (_submitting) {
+      return _statusScreen('Submitting application...', loading: true);
     }
 
     final status = _applicationStatus;
@@ -378,17 +379,29 @@ class _DriverFormState extends State<DriverApplicationScreen> {
         if (snapshot.hasError) {
           return _statusScreen(
             'Could not check application status. ${snapshot.error}',
-            retry: _retryStatus,
+            actionLabel: 'Retry',
+            onAction: _retryStatus,
           );
         }
         switch (snapshot.requireData) {
           case 'pending':
             return _statusScreen(
               'Application submitted. Awaiting manual review.',
+              actionLabel: 'Check status',
+              onAction: _retryStatus,
             );
           case 'approved':
             return _statusScreen(
-              'Application approved. Sign in again to view rides.',
+              'Application approved.',
+              actionLabel: 'View available rides',
+              onAction: () => Navigator.of(context).pushReplacement(
+                MaterialPageRoute<void>(
+                  builder: (_) => RideScreen(
+                    api: RideApi(widget.accessToken!),
+                    driver: true,
+                  ),
+                ),
+              ),
             );
           case 'draft':
           case 'rejected':
@@ -396,7 +409,8 @@ class _DriverFormState extends State<DriverApplicationScreen> {
           default:
             return _statusScreen(
               'Unknown application status.',
-              retry: _retryStatus,
+              actionLabel: 'Retry',
+              onAction: _retryStatus,
             );
         }
       },
@@ -406,7 +420,8 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   Widget _statusScreen(
     String message, {
     bool loading = false,
-    VoidCallback? retry,
+    String? actionLabel,
+    VoidCallback? onAction,
   }) {
     return PopScope(
       canPop: !_submitting,
@@ -421,8 +436,8 @@ class _DriverFormState extends State<DriverApplicationScreen> {
                 if (loading) const CircularProgressIndicator(),
                 const SizedBox(height: 20),
                 Text(message, textAlign: TextAlign.center),
-                if (retry != null)
-                  TextButton(onPressed: retry, child: const Text('Retry')),
+                if (actionLabel != null)
+                  TextButton(onPressed: onAction, child: Text(actionLabel)),
               ],
             ),
           ),

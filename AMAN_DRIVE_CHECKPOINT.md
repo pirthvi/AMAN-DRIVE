@@ -66,3 +66,4 @@ Do not repeat migration 006; it is already applied locally.
 - Driver documents uploaded through the current API are stored in PostgreSQL, so the full database dump contains those files.
 - No original database container, volume, or backup archive was available in this workspace. The original backup and restore remain unverified.
 - Driver sign-in now checks the persisted application status. Chromium verified that a returning driver with a pending application sees the review status instead of the blank form.
+- Verified in Chromium that a pending driver can refresh the status after admin approval and open Available rides in the existing session.
