@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'phone_screen.dart';
 
 import 'package:flutter/material.dart';
@@ -16,7 +18,56 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF087F5B)),
         useMaterial3: true,
       ),
-      home: const WelcomeScreen(),
+      home: const _StartupScreen(),
+    );
+  }
+}
+
+class _StartupScreen extends StatefulWidget {
+  const _StartupScreen();
+
+  @override
+  State<_StartupScreen> createState() => _StartupScreenState();
+}
+
+class _StartupScreenState extends State<_StartupScreen> {
+  Timer? _timer;
+  bool _showLogo = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _timer = Timer(const Duration(seconds: 1), () {
+        setState(() => _showLogo = false);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_showLogo) return const WelcomeScreen();
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Image.asset(
+            'assets/images/aman_drive_logo.png',
+            width: 380,
+            fit: BoxFit.contain,
+            semanticLabel: 'AMAN DRIVE',
+          ),
+        ),
+      ),
     );
   }
 }
