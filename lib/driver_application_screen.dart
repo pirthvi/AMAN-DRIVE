@@ -116,7 +116,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   bool extraPages = false, owned = true;
   String vehicle = 'bike';
 
-  Future<String>? _applicationStatus;
+  Future<DriverApplicationStatus>? _applicationStatus;
 
   @override
   void initState() {
@@ -311,7 +311,10 @@ class _DriverFormState extends State<DriverApplicationScreen> {
       await submitDriverApplication(widget.accessToken!, details);
       if (!mounted) return;
       setState(() {
-        _applicationStatus = Future.value('pending');
+        _applicationStatus = Future.value((
+          status: 'pending',
+          rejectionReason: null,
+        ));
         _submissionMessage = null;
       });
     } catch (e) {
@@ -370,7 +373,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     final status = _applicationStatus;
     if (status == null) return _buildForm();
 
-    return FutureBuilder<String>(
+    return FutureBuilder<DriverApplicationStatus>(
       future: status,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
@@ -383,7 +386,8 @@ class _DriverFormState extends State<DriverApplicationScreen> {
             onAction: _retryStatus,
           );
         }
-        switch (snapshot.requireData) {
+        final application = snapshot.requireData;
+        switch (application.status) {
           case 'pending':
             return _statusScreen(
               'Application submitted. Awaiting manual review.',
@@ -404,8 +408,12 @@ class _DriverFormState extends State<DriverApplicationScreen> {
               ),
             );
           case 'draft':
-          case 'rejected':
             return _buildForm();
+          case 'rejected':
+            return _buildForm(
+              rejected: true,
+              rejectionReason: application.rejectionReason,
+            );
           default:
             return _statusScreen(
               'Unknown application status.',
@@ -446,7 +454,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     );
   }
 
-  Widget _buildForm() {
+  Widget _buildForm({bool rejected = false, String? rejectionReason}) {
     return Scaffold(
       bottomNavigationBar: _submissionMessage == null
           ? null
@@ -481,6 +489,17 @@ class _DriverFormState extends State<DriverApplicationScreen> {
                     const Text(
                       'Complete your profile and review your documents.',
                     ),
+                    if (rejected) ...[
+                      const SizedBox(height: 16),
+                      Card(
+                        child: ListTile(
+                          title: const Text('Application rejected'),
+                          subtitle: Text(
+                            rejectionReason ?? 'Update your application and submit it for review again.',
+                          ),
+                        ),
+                      ),
+                    ],
                     heading('Personal details'),
                     input('full_name'),
                     input('date_of_birth'),

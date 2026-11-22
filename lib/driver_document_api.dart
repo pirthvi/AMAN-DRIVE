@@ -78,7 +78,11 @@ Future<Uint8List> readDriverDocument(PlatformFile file) async {
   return data.takeBytes();
 }
 
-Future<String> fetchDriverApplicationStatus(String token) async {
+typedef DriverApplicationStatus = ({String status, String? rejectionReason});
+
+Future<DriverApplicationStatus> fetchDriverApplicationStatus(
+  String token,
+) async {
   const base = String.fromEnvironment('API_BASE_URL');
   if (base.trim().isEmpty || token.trim().isEmpty) {
     throw Exception('Server address or login session missing.');
@@ -96,7 +100,13 @@ Future<String> fetchDriverApplicationStatus(String token) async {
   if (data is! Map<String, dynamic> || data['status'] is! String) {
     throw Exception('Unexpected application status response.');
   }
-  return data['status'] as String;
+  final reason = data['rejection_reason'];
+  return (
+    status: data['status'] as String,
+    rejectionReason: reason is String && reason.trim().isNotEmpty
+        ? reason
+        : null,
+  );
 }
 
 Future<Map<String, dynamic>> submitDriverApplication(
