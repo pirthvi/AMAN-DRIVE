@@ -74,3 +74,27 @@ Do not repeat migration 006; it is already applied locally.
 - Gradle assembleDebug passed with JDK 21 and Android SDK 36. Verified the arm64-v8a APK signature and archive integrity. This was a build-only check without a backend URL or device installation.
 - Added Spext SMS delivery to the current OTP flow. Use backend AUTH_MODE=spext with AUTH_SECRET and SPEXT_API_KEY. The supplied v3 payload defaults to hash; set SPEXT_API_KEY_FIELD=apikey only if the account requires the public documentation format. Mock-provider and PostgreSQL checks passed. Live AMAN DRIVE OTP delivery is pending backend secret configuration.
 - Verified configurable PostgreSQL host and port for running FastAPI outside Docker. With POSTGRES_HOST=127.0.0.1, health and development OTP worked against the temporary local database. Windows setup is still pending.
+
+## Resume the live Spext OTP check in Codespaces
+
+Use the `aman-drive-cloud-verified` branch in the existing `expert spoon`
+Codespace. Its existing PostgreSQL container holds the original database.
+Back up that database before working on it. The API build below can reuse the
+running database without recreating its container.
+
+The repository Codespaces secret `SPEXT_API_KEY` becomes available to the shell
+when the Codespace restarts. Keep the database settings and `AUTH_SECRET` in
+the existing ignored `backend/.env`. For the OTP test, keep the forwarded API
+port private. Use the Compose override to enable Spext only in the API service.
+
+From the `backend` directory, with the existing database running:
+
+```sh
+docker compose -p backend -f compose.yaml -f api.compose.yaml -f spext.compose.yaml up -d --no-deps --build api
+curl -fsS http://127.0.0.1:8000/health
+```
+
+Once health passes, request one OTP from AMAN DRIVE for your own number and
+enter the SMS code to confirm sign-in. The override defaults to the supplied
+`hash` field. Use `SPEXT_API_KEY_FIELD=apikey` if the Spext account docs specify
+that field. The real delivery test is pending until the Codespace is available.
