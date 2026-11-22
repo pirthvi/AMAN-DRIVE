@@ -26,7 +26,8 @@ def can_review_drivers(user_id):
 
 def connect_db():
     return psycopg.connect(
-        host="db",
+        host=os.getenv("POSTGRES_HOST", "db"),
+        port=os.getenv("POSTGRES_PORT", "5432"),
         dbname=os.environ["POSTGRES_DB"],
         user=os.environ["POSTGRES_USER"],
         password=os.environ["POSTGRES_PASSWORD"],

@@ -1,5 +1,4 @@
-from auth import router as auth_router
-import os
+from auth import connect_db, router as auth_router
 
 import psycopg
 from fastapi import FastAPI, HTTPException
@@ -21,13 +20,7 @@ app.include_router(document_admin_router)
 @app.get("/health")
 def health():
     try:
-        with psycopg.connect(
-            host="db",
-            dbname=os.environ["POSTGRES_DB"],
-            user=os.environ["POSTGRES_USER"],
-            password=os.environ["POSTGRES_PASSWORD"],
-            connect_timeout=5,
-        ) as conn:
+        with connect_db() as conn:
             conn.execute("SELECT 1").fetchone()
     except psycopg.Error:
         raise HTTPException(
