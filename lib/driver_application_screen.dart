@@ -31,10 +31,16 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   final _uploading = <String>{};
   final _uploadedFiles = <String, PlatformFile>{};
   final _uploadErrors = <String, String>{};
+  Set<String> _savedDocumentTypes = {};
+
+  bool _hasSavedDocument(String name) =>
+      _savedDocumentTypes.contains(driverDocumentTypes[name]);
 
   String documentStatus(String name) {
     final file = selectedDocuments[name];
-    if (file == null) return 'No file selected';
+    if (file == null) {
+      return _hasSavedDocument(name) ? 'Already uploaded' : 'No file selected';
+    }
     if (_uploading.contains(name)) return '${file.name} | Uploading...';
     final error = _uploadErrors[name];
     if (error != null) return '${file.name} | $error';
@@ -123,12 +129,35 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     super.initState();
     final token = widget.accessToken;
     if (token != null && token.isNotEmpty) {
-      _applicationStatus = fetchDriverApplicationStatus(token);
+      _applicationStatus = _loadApplication(token);
     }
   }
 
+  Future<DriverApplicationStatus> _loadApplication(String token) async {
+    final application = await fetchDriverApplicationStatus(token);
+    if (!mounted ||
+        (application.status != 'draft' && application.status != 'rejected')) {
+      return application;
+    }
+    final details = application.details;
+    for (final field in fields.entries) {
+      final value = details[field.key];
+      field.value.text = value is String ? value : '';
+    }
+    lifetime = details['cnic_lifetime'] == true;
+    licenceBack = details['license_back_has_details'] == true;
+    extraPages = details['registration_has_extra_pages'] == true;
+    owned = details['vehicle_owned_by_driver'] != false;
+    final vehicleType = details['vehicle_type'];
+    vehicle = vehicleType is String && vehicles.containsKey(vehicleType)
+        ? vehicleType
+        : 'bike';
+    _savedDocumentTypes = application.uploadedDocumentTypes;
+    return application;
+  }
+
   void _retryStatus() {
-    final status = fetchDriverApplicationStatus(widget.accessToken!);
+    final status = _loadApplication(widget.accessToken!);
     setState(() {
       _applicationStatus = status;
     });
@@ -286,7 +315,9 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     if (_uploading.isNotEmpty) return 'Wait for uploads to finish.';
     final missing = documents.where((name) {
       final file = selectedDocuments[name];
-      return file == null || !identical(_uploadedFiles[name], file);
+      return file == null
+          ? !_hasSavedDocument(name)
+          : !identical(_uploadedFiles[name], file);
     }).toList();
     if (missing.isNotEmpty) {
       return 'Upload these documents first: ${missing.join(', ')}';
@@ -314,6 +345,8 @@ class _DriverFormState extends State<DriverApplicationScreen> {
         _applicationStatus = Future.value((
           status: 'pending',
           rejectionReason: null,
+          details: const <String, dynamic>{},
+          uploadedDocumentTypes: const <String>{},
         ));
         _submissionMessage = null;
       });

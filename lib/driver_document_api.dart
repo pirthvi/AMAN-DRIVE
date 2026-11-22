@@ -78,7 +78,12 @@ Future<Uint8List> readDriverDocument(PlatformFile file) async {
   return data.takeBytes();
 }
 
-typedef DriverApplicationStatus = ({String status, String? rejectionReason});
+typedef DriverApplicationStatus = ({
+  String status,
+  String? rejectionReason,
+  Map<String, dynamic> details,
+  Set<String> uploadedDocumentTypes,
+});
 
 Future<DriverApplicationStatus> fetchDriverApplicationStatus(
   String token,
@@ -101,8 +106,16 @@ Future<DriverApplicationStatus> fetchDriverApplicationStatus(
     throw Exception('Unexpected application status response.');
   }
   final reason = data['rejection_reason'];
+  final details = data['details'];
+  final uploadedDocuments = data['uploaded_documents'];
   return (
     status: data['status'] as String,
+    details: details is Map<String, dynamic>
+        ? details
+        : const <String, dynamic>{},
+    uploadedDocumentTypes: uploadedDocuments is List
+        ? uploadedDocuments.whereType<String>().toSet()
+        : const <String>{},
     rejectionReason: reason is String && reason.trim().isNotEmpty
         ? reason
         : null,
