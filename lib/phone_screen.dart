@@ -85,6 +85,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
                             requestedPhone,
                           );
                           if (!context.mounted) return;
+                          final resendAfter = result['resend_after'];
                           final message = result['sms_sent'] == true
                               ? 'OTP SMS sent.'
                               : 'Development code generated. No SMS sent.';
@@ -95,6 +96,9 @@ class _PhoneScreenState extends State<PhoneScreen> {
                               builder: (_) => OtpScreen(
                                 phone: requestedPhone,
                                 role: widget.role.toLowerCase(),
+                                resendAfterSeconds: resendAfter is int
+                                    ? resendAfter
+                                    : 60,
                               ),
                             ),
                           );

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,8 +11,14 @@ import 'ride_screen.dart';
 class OtpScreen extends StatefulWidget {
   final String phone;
   final String role;
+  final int resendAfterSeconds;
 
-  const OtpScreen({super.key, required this.phone, required this.role});
+  const OtpScreen({
+    super.key,
+    required this.phone,
+    required this.role,
+    this.resendAfterSeconds = 60,
+  });
 
   @override
   State<OtpScreen> createState() => _OtpScreenState();
@@ -20,18 +28,68 @@ class _OtpScreenState extends State<OtpScreen> {
   final _code = TextEditingController();
   final _form = GlobalKey<FormState>();
   bool _busy = false;
+  bool _resending = false;
+  Timer? _resendTimer;
+  int _resendSeconds = 0;
+
+  bool get _working => _busy || _resending;
   String? _error;
   RideApi? _session;
   bool _canReviewDrivers = false;
 
   @override
+  void initState() {
+    super.initState();
+    _startResendTimer(widget.resendAfterSeconds);
+  }
+
+  void _startResendTimer(int seconds) {
+    _resendTimer?.cancel();
+    _resendSeconds = seconds;
+    if (seconds <= 0) return;
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final remaining = (seconds - timer.tick).clamp(0, seconds);
+      setState(() => _resendSeconds = remaining);
+      if (remaining == 0) timer.cancel();
+    });
+  }
+
+  @override
   void dispose() {
+    _resendTimer?.cancel();
     _code.dispose();
     super.dispose();
   }
 
+  Future<void> _resend() async {
+    if (_working || _resendSeconds > 0 || _session != null) return;
+    setState(() {
+      _resending = true;
+      _error = null;
+    });
+    try {
+      final response = await AuthApi.requestOtp(widget.phone);
+      if (!mounted) return;
+      final retryAfter = response['resend_after'];
+      _code.clear();
+      setState(() => _startResendTimer(retryAfter is int ? retryAfter : 60));
+      final message = response['sms_sent'] == true
+          ? 'New verification SMS sent.'
+          : 'New development code generated. No SMS sent.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not resend code. $error');
+    } finally {
+      if (mounted) setState(() => _resending = false);
+    }
+  }
+
   Future<void> _verify() async {
-    if (_busy || (_session == null && !_form.currentState!.validate())) return;
+    if (_working || (_session == null && !_form.currentState!.validate())) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -103,7 +161,7 @@ class _OtpScreenState extends State<OtpScreen> {
                 key: _form,
                 child: TextFormField(
                   controller: _code,
-                  enabled: !_busy,
+                  enabled: !_working,
                   keyboardType: TextInputType.number,
                   autofillHints: const [AutofillHints.oneTimeCode],
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -126,13 +184,24 @@ class _OtpScreenState extends State<OtpScreen> {
               ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _busy ? null : _verify,
+              onPressed: _working ? null : _verify,
               child: Text(
                 _busy
                     ? 'Verifying...'
                     : (_session == null ? 'Verify code' : 'Retry'),
               ),
             ),
+            if (_session == null)
+              TextButton(
+                onPressed: _working || _resendSeconds > 0 ? null : _resend,
+                child: Text(
+                  _resending
+                      ? 'Sending...'
+                      : _resendSeconds > 0
+                      ? 'Resend code in ${_resendSeconds}s'
+                      : 'Resend code',
+                ),
+              ),
           ],
         ),
       ),
