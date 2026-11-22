@@ -98,3 +98,15 @@ Once health passes, request one OTP from AMAN DRIVE for your own number and
 enter the SMS code to confirm sign-in. The override defaults to the supplied
 `hash` field. Use `SPEXT_API_KEY_FIELD=apikey` if the Spext account docs specify
 that field. The real delivery test is pending until the Codespace is available.
+
+## Android release configuration
+
+The Android main manifest includes Internet permission for the FastAPI
+connection. The release build can be signed with the project's upload
+keystore by supplying `AMAN_ANDROID_KEYSTORE` (absolute path),
+`AMAN_ANDROID_STORE_PASSWORD`, `AMAN_ANDROID_KEY_ALIAS`, and
+`AMAN_ANDROID_KEY_PASSWORD` in the build environment. With none supplied the
+release is unsigned. Keep the upload keystore and its credentials outside Git.
+
+The signed release build will also need the permanent HTTPS backend URL as
+`API_BASE_URL`. A release package and testing on a physical phone are pending.
