@@ -74,7 +74,13 @@ class _RideApi extends RideApi {
   final commissionCursors = <int?>[];
 
   @override
-  Future<({List<Map<String, dynamic>> entries, int? nextBeforeId})>
+  Future<
+    ({
+      List<Map<String, dynamic>> entries,
+      int? nextBeforeId,
+      Map<String, dynamic>? balance,
+    })
+  >
   driverCommission({int? beforeId}) async {
     commissionCursors.add(beforeId);
     return (
@@ -84,8 +90,15 @@ class _RideApi extends RideApi {
           'transportation_fare_paisa': 150000,
           'commission_paisa': 15000,
           'recorded_at': '2026-11-23T10:00:00Z',
+          'due_at': '2026-11-30T10:00:00Z',
+          'paid_at': beforeId == null ? null : '2026-11-25T10:00:00Z',
         },
       ],
+      balance: {
+        'unpaid_paisa': 15000,
+        'next_due_at': '2026-11-30T10:00:00Z',
+        'rides_locked': true,
+      },
       nextBeforeId: beforeId == null ? 42 : null,
     );
   }
@@ -427,6 +440,9 @@ void main() {
       findsOneWidget,
     );
 
+    expect(find.text('Unpaid commission: PKR 150.00'), findsOneWidget);
+    expect(find.textContaining('New rides are locked'), findsOneWidget);
+    expect(find.textContaining('Payment due:'), findsOneWidget);
     await tester.tap(find.text('Load older entries'));
     await tester.pumpAndSettle();
     expect(find.text('Ride #42'), findsOneWidget);

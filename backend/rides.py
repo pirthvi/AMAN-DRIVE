@@ -900,7 +900,8 @@ def list_driver_commission(
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
-            SELECT id, ride_id, transportation_fare_paisa, commission_paisa, recorded_at, paid_at
+            SELECT id, ride_id, transportation_fare_paisa, commission_paisa, recorded_at, paid_at,
+                   recorded_at + INTERVAL '168 hours' AS due_at
             FROM driver_commission_ledger
             WHERE driver_user_id = %s AND id <= %s
             ORDER BY id DESC
@@ -910,7 +911,20 @@ def list_driver_commission(
              limit + 1),
         )
         entries = cur.fetchall()
+        cur.execute(
+            """
+            SELECT COALESCE(sum(commission_paisa), 0) AS unpaid_paisa,
+                   min(recorded_at) + INTERVAL '168 hours' AS next_due_at,
+                   COALESCE(min(recorded_at) <= statement_timestamp() - INTERVAL '168 hours',
+                            false) AS rides_locked
+            FROM driver_commission_ledger
+            WHERE driver_user_id = %s AND paid_at IS NULL AND commission_paisa > 0
+            """,
+            (user["user_id"],),
+        )
+        balance = cur.fetchone()
     return {
+        "balance": balance,
         "entries": entries[:limit],
         "next_before_id": entries[limit - 1]["id"] if len(entries) > limit else None,
     }

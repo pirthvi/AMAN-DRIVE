@@ -19,7 +19,13 @@ class RideApi {
     return (data as List).cast<Map<String, dynamic>>();
   }
 
-  Future<({List<Map<String, dynamic>> entries, int? nextBeforeId})>
+  Future<
+    ({
+      List<Map<String, dynamic>> entries,
+      int? nextBeforeId,
+      Map<String, dynamic>? balance,
+    })
+  >
   driverCommission({int? beforeId}) async {
     final data = await _send(
       beforeId == null
@@ -28,6 +34,7 @@ class RideApi {
     ) as Map<String, dynamic>;
     return (
       entries: (data['entries'] as List).cast<Map<String, dynamic>>(),
+      balance: data['balance'] as Map<String, dynamic>?,
       nextBeforeId: data['next_before_id'] as int?,
     );
   }
