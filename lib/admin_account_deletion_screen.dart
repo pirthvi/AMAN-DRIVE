@@ -59,9 +59,16 @@ class _AdminAccountDeletionScreenState
                 final time = localizations.formatTimeOfDay(
                   TimeOfDay.fromDateTime(requestedAt),
                 );
+                final activeRide = request['has_active_ride'] as bool?;
+                final rideStatus = switch (activeRide) {
+                  true => 'Active ride',
+                  false => 'No active rides',
+                  null => 'Ride status unavailable',
+                };
                 return ListTile(
                   title: Text('Account #${request['user_id']}'),
-                  subtitle: Text('$date · $time'),
+                  subtitle: Text('$date · $time\n$rideStatus'),
+                  isThreeLine: true,
                   trailing: const Text('Pending'),
                 );
               },

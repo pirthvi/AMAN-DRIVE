@@ -340,9 +340,19 @@ def list_account_deletion_requests(user=Depends(current_user)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT user_id, requested_at
-                FROM account_deletion_requests
-                ORDER BY requested_at, user_id
+                SELECT request.user_id, request.requested_at,
+                    EXISTS (
+                        SELECT 1 FROM rides
+                        WHERE (
+                            customer_user_id = request.user_id
+                            AND status IN ('requested', 'accepted', 'in_progress')
+                        ) OR (
+                            driver_user_id = request.user_id
+                            AND status IN ('accepted', 'in_progress')
+                        )
+                    ) AS has_active_ride
+                FROM account_deletion_requests AS request
+                ORDER BY request.requested_at, request.user_id
                 """
             )
             return cur.fetchall()
