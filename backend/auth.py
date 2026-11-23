@@ -287,6 +287,25 @@ def current_user(
     }
 
 
+@router.post("/account-deletion-request")
+def request_account_deletion(user=Depends(current_user)):
+    user_id = user["user_id"]
+    with connect_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO account_deletion_requests (user_id)
+            VALUES (%s)
+            ON CONFLICT (user_id) DO NOTHING
+            """,
+            (user_id,),
+        )
+        requested_at, = conn.execute(
+            "SELECT requested_at FROM account_deletion_requests WHERE user_id = %s",
+            (user_id,),
+        ).fetchone()
+    return {"status": "pending", "requested_at": requested_at}
+
+
 from fastapi import Depends as _aman_depends
 from fastapi import HTTPException as _aman_http_error
 
