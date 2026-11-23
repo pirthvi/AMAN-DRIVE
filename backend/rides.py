@@ -313,7 +313,9 @@ def _insert_offer(cur, ride_id, role, amount):
     return cur.fetchone()
 
 
-def _negotiation_participant(cur, ride_id, user, *, lock=False, allow_skipped=False):
+def _negotiation_participant(
+    cur, ride_id, user, *, lock=False, allow_skipped=False, include_quote_outcome=False,
+):
     statement = """
         SELECT rides.customer_user_id, rides.status, rides.vehicle_type,
                rides.booking_mode, rides.pickup_latitude, rides.pickup_longitude,
@@ -353,6 +355,18 @@ def _negotiation_participant(cur, ride_id, user, *, lock=False, allow_skipped=Fa
                 application = cur.fetchone()
                 if application is not None and application["vehicle_type"] == ride["vehicle_type"]:
                     return ride, "driver"
+            if include_quote_outcome and ride["multi_offer"]:
+                cur.execute(
+                    """
+                    SELECT amount_paisa FROM ride_driver_quotes
+                    WHERE ride_id = %s AND driver_user_id = %s
+                    """,
+                    (ride_id, uid),
+                )
+                quote = cur.fetchone()
+                if quote is not None:
+                    ride["own_quote_paisa"] = quote["amount_paisa"]
+                    return ride, "quote_viewer"
     raise HTTPException(404, "Fare negotiation not found")
 
 
@@ -361,7 +375,20 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
     with connect_db() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            ride, role = _negotiation_participant(cur, ride_id, user)
+            ride, role = _negotiation_participant(cur, ride_id, user, include_quote_outcome=True)
+            if role == "quote_viewer":
+                if ride["driver_user_id"] is not None:
+                    outcome = "not_selected"
+                elif not ride["is_open"] or ride["status"] != "requested":
+                    outcome = "closed"
+                else:
+                    raise HTTPException(404, "Fare negotiation not found")
+                return {
+                    "quote_outcome": outcome,
+                    "own_quote_paisa": ride["own_quote_paisa"],
+                    "expires_at": ride["expires_at"],
+                    "offers": [],
+                }
             agreement = _fare_agreement(cur, ride_id)
             cur.execute(
                 """
@@ -397,7 +424,7 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                 and ride["status"] == "requested" and ride["is_open"]
             )
             quotes = []
-            if collecting:
+            if collecting or (role == "driver" and ride["multi_offer"]):
                 cur.execute(
                     """
                     SELECT quote.id, quote.amount_paisa
@@ -411,6 +438,12 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
             return {
                 "expires_at": ride["expires_at"],
                 "offers": offers,
+                "quote_outcome": (
+                    "selected" if role == "driver" and not collecting and quotes else None
+                ),
+                "own_quote_paisa": (
+                    quotes[0]["amount_paisa"] if role == "driver" and quotes else None
+                ),
                 "collecting_quotes": collecting,
                 "quotes": quotes,
                 "agreement": agreement,

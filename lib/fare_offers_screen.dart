@@ -52,7 +52,10 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
         return;
       }
       final offers = _offers;
-      if (offers?['agreement'] != null || offers?['rejected_by'] != null) {
+      if (offers?['agreement'] != null ||
+          offers?['rejected_by'] != null ||
+          offers?['quote_outcome'] == 'not_selected' ||
+          offers?['quote_outcome'] == 'closed') {
         return;
       }
       _refresh();
@@ -303,6 +306,25 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
             : Text('Could not load offers. $_loadError'),
       );
     }
+    final outcome = result['quote_outcome'];
+    if (outcome == 'not_selected' || outcome == 'closed') {
+      final amount = _rupees(result['own_quote_paisa'] as int);
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          Text(
+            outcome == 'not_selected'
+                ? 'The customer chose another driver.'
+                : 'Fare offers have closed for this ride.',
+          ),
+          Text('Your offer · $amount'),
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Back to available rides'),
+          ),
+        ],
+      );
+    }
     final offers = (result['offers'] as List).cast<Map<String, dynamic>>();
     if (offers.isEmpty) {
       return const Center(child: Text('No fare offers.'));
@@ -320,6 +342,12 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
       children: [
         if (_loadError != null)
           const Text('Could not refresh offers. Try Refresh offers.'),
+        if (outcome == 'selected') ...[
+          const Text('The customer chose you.'),
+          Text(
+            'Your initial offer · ${_rupees(result['own_quote_paisa'] as int)}',
+          ),
+        ],
         for (final entry in offers)
           ListTile(
             title: Text(_rupees(entry['amount_paisa'] as int)),

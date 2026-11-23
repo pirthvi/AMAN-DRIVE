@@ -14,6 +14,7 @@ class _RideApi extends RideApi {
   bool collectsQuotes = false;
   int availableQuotes = 5;
   int offerReads = 0;
+  String? quoteOutcome;
   int? chosenQuote;
 
   @override
@@ -66,6 +67,8 @@ class _RideApi extends RideApi {
       'expires_at': DateTime.now()
           .add(const Duration(minutes: 10))
           .toIso8601String(),
+      'quote_outcome': quoteOutcome,
+      'own_quote_paisa': 150000,
       'collecting_quotes': collectsQuotes && chosenQuote == null,
       'quotes': [
         for (var i = 1; i <= availableQuotes; i++)
@@ -137,6 +140,35 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Driver sees choice outcome and their own quote', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final api = _RideApi();
+    await tester.pumpWidget(
+      MaterialApp(home: FareOffersScreen(api: api, rideId: 1, driver: true)),
+    );
+    await tester.pumpAndSettle();
+    api.quoteOutcome = 'not_selected';
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('The customer chose another driver.'), findsOneWidget);
+    expect(find.text('Your offer · PKR 1500.00'), findsOneWidget);
+    expect(find.text('Agree to fare'), findsNothing);
+    expect(find.text('Back to available rides'), findsOneWidget);
+    final selectedApi = _RideApi()..quoteOutcome = 'selected';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FareOffersScreen(
+          key: const ValueKey('selected'),
+          api: selectedApi,
+          rideId: 1,
+          driver: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('The customer chose you.'), findsOneWidget);
+  });
+
   testWidgets('Open offers refresh automatically and stop after leaving', (
     tester,
   ) async {
