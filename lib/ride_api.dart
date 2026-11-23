@@ -227,6 +227,10 @@ class RideApi {
         as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> overdueDriverCommission() async =>
+      await _send('/admin/pricing/overdue-driver-commission')
+          as Map<String, dynamic>;
+
   Future<List<Map<String, dynamic>>> unpaidDriverCommission(
     int driverId,
   ) async {

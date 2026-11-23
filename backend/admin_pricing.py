@@ -320,3 +320,25 @@ def record_driver_commission_payment(
         if entry is None:
             raise HTTPException(404, "Driver commission entry not found")
         return entry
+
+
+@router.get("/overdue-driver-commission", dependencies=[Depends(require_pricing_admin)])
+def overdue_driver_commission():
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            WITH overdue AS (
+                SELECT driver_user_id, sum(commission_paisa) AS overdue_paisa,
+                       count(*) AS overdue_entries, min(recorded_at) AS oldest_recorded_at
+                FROM driver_commission_ledger
+                WHERE driver_user_id IS NOT NULL AND paid_at IS NULL AND commission_paisa > 0
+                  AND recorded_at <= statement_timestamp() - INTERVAL '168 hours'
+                GROUP BY driver_user_id
+            )
+            SELECT overdue.*, application.details ->> 'full_name' AS driver_name
+            FROM overdue
+            LEFT JOIN driver_applications AS application ON application.user_id = overdue.driver_user_id
+            ORDER BY oldest_recorded_at, driver_user_id
+            """
+        )
+        return {"drivers": cur.fetchall()}

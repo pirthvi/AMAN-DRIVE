@@ -15,15 +15,19 @@ class AdminDriverReportScreen extends StatefulWidget {
 class _AdminDriverReportScreenState extends State<AdminDriverReportScreen> {
   DateTime? _day;
   int? _driver;
+  bool _overdue = false;
   late var _report = widget.api.dailyDriverReport();
 
-  void _refresh({DateTime? day}) {
+  void _refresh({DateTime? day, bool? overdue}) {
     setState(() {
       if (day != null) {
         _day = day;
         _driver = null;
       }
-      _report = widget.api.dailyDriverReport(day: _day);
+      _overdue = overdue ?? _overdue;
+      _report = _overdue
+          ? widget.api.overdueDriverCommission()
+          : widget.api.dailyDriverReport(day: _day);
     });
   }
 
@@ -97,6 +101,7 @@ class _AdminDriverReportScreenState extends State<AdminDriverReportScreen> {
         entry['id'] as int,
       );
       if (mounted) {
+        if (_overdue) _refresh();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Commission payment recorded.')),
         );
@@ -115,8 +120,15 @@ class _AdminDriverReportScreenState extends State<AdminDriverReportScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Daily driver report'),
+      title: Text(_overdue ? 'Overdue commission' : 'Daily driver report'),
       actions: [
+        IconButton(
+          tooltip: _overdue ? 'Daily ride totals' : 'Overdue commission',
+          onPressed: () => _refresh(overdue: !_overdue),
+          icon: Icon(
+            _overdue ? Icons.calendar_today_outlined : Icons.pending_actions,
+          ),
+        ),
         IconButton(
           tooltip: 'Refresh report',
           onPressed: () => _refresh(),
@@ -138,9 +150,35 @@ class _AdminDriverReportScreenState extends State<AdminDriverReportScreen> {
           }
 
           final report = snapshot.requireData;
-          final day = DateTime.parse(report['day'] as String);
           final drivers = (report['drivers'] as List)
               .cast<Map<String, dynamic>>();
+          if (_overdue) {
+            if (drivers.isEmpty) {
+              return const Center(child: Text('No overdue driver commission.'));
+            }
+            return ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: drivers.length,
+              itemBuilder: (context, index) {
+                final driver = drivers[index];
+                return Card(
+                  child: ListTile(
+                    title: Text(_name(driver)),
+                    subtitle: Text(
+                      'New rides locked · ${driver['overdue_entries']} overdue\n'
+                      '${_pkr(driver['overdue_paisa'] as int)} overdue',
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'View unpaid commission',
+                      onPressed: () => _showCommission(driver),
+                      icon: const Icon(Icons.receipt_long_outlined),
+                    ),
+                  ),
+                );
+              },
+            );
+          }
+          final day = DateTime.parse(report['day'] as String);
           final selected =
               drivers.any((row) => row['driver_user_id'] == _driver)
               ? _driver
