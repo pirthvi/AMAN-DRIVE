@@ -4,6 +4,7 @@ import 'account_menu.dart';
 import 'address_lookup.dart';
 import 'admin_applications_screen.dart';
 import 'booking_choices.dart';
+import 'driver_commission_screen.dart';
 import 'fare_offers_screen.dart';
 import 'pickup_location.dart';
 import 'ride_api.dart';
@@ -410,6 +411,18 @@ class _RideScreenState extends State<RideScreen> {
               Text(
                 'My assigned rides',
                 style: Theme.of(context).textTheme.titleLarge,
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => DriverCommissionScreen(api: widget.api),
+                    ),
+                  ),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('Commission history'),
+                ),
               ),
               _rideList(assignedRides, emptyMessage: 'No assigned rides yet.'),
               const SizedBox(height: 24),

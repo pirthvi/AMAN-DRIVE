@@ -13,6 +13,25 @@ class _RideApi extends RideApi {
   bool driverAssented = false;
   final lockedOffers = <int>[];
 
+  final commissionCursors = <int?>[];
+
+  @override
+  Future<({List<Map<String, dynamic>> entries, int? nextBeforeId})>
+  driverCommission({int? beforeId}) async {
+    commissionCursors.add(beforeId);
+    return (
+      entries: [
+        {
+          'ride_id': beforeId == null ? 42 : 18,
+          'transportation_fare_paisa': 150000,
+          'commission_paisa': 15000,
+          'recorded_at': '2026-11-23T10:00:00Z',
+        },
+      ],
+      nextBeforeId: beforeId == null ? 42 : null,
+    );
+  }
+
   @override
   Future<Map<String, dynamic>> fareOffers(int id) async => {
     'expires_at': DateTime.now()
@@ -79,6 +98,39 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Driver can view and page through recorded commissions', (
+    tester,
+  ) async {
+    final api = _RideApi();
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Commission history'), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RideScreen(key: const ValueKey('driver'), api: api, driver: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Commission history'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ride #42'), findsOneWidget);
+    expect(find.textContaining('Agreed fare: PKR 1500.00'), findsOneWidget);
+    expect(
+      find.textContaining('Commission recorded: PKR 150.00'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Load older entries'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ride #42'), findsOneWidget);
+    expect(find.text('Ride #18'), findsOneWidget);
+    expect(find.text('Load older entries'), findsNothing);
+    expect(api.commissionCursors, [null, 42]);
+  });
+
   testWidgets('Only the customer sees lock after driver assent', (
     tester,
   ) async {
