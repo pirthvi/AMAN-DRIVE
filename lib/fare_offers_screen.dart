@@ -36,17 +36,24 @@ class FareOffersScreen extends StatefulWidget {
 class _FareOffersScreenState extends State<FareOffersScreen> {
   Map<String, dynamic>? _offers;
   Object? _loadError;
+  DateTime? _deadline;
   bool _loading = false;
   bool _busy = false;
   late final Timer _poll;
   final _offer = TextEditingController();
 
-  bool get _actionsDisabled => _busy || _loading || _loadError != null;
+  Duration? get _timeLeft => _deadline?.difference(DateTime.now());
+
+  bool get _actionsDisabled =>
+      _busy ||
+      _loading ||
+      _loadError != null ||
+      (_timeLeft?.inMicroseconds ?? 1) <= 0;
 
   @override
   void initState() {
     super.initState();
-    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+    _poll = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
           ModalRoute.of(context)?.isCurrent != true) {
         return;
@@ -60,7 +67,12 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
           offers?['customer_cancelled'] == true) {
         return;
       }
-      _refresh();
+      if (_deadline != null) setState(() {});
+      if ((_timeLeft?.inMicroseconds ?? 1) <= 0) {
+        timer.cancel();
+      } else if (timer.tick % 5 == 0) {
+        _refresh();
+      }
     });
     _refresh();
   }
@@ -78,14 +90,17 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
     try {
       final offers = await widget.api.fareOffers(widget.rideId);
       if (!mounted) return;
+      final expiresAt = DateTime.parse(offers['expires_at'] as String);
+      final serverTime = DateTime.tryParse(
+        offers['server_time'] as String? ?? '',
+      );
       setState(() {
+        _deadline = serverTime == null
+            ? expiresAt
+            : DateTime.now().add(expiresAt.difference(serverTime));
         _offers = offers;
         _loadError = null;
       });
-      if (!DateTime.parse(offers['expires_at'] as String)
-          .isAfter(DateTime.now())) {
-        _poll.cancel();
-      }
     } catch (error) {
       if (mounted) setState(() => _loadError = error);
     } finally {
@@ -361,8 +376,11 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
     final id = latest['id'] as int;
     final agreed = latest['driver_assented'] == true;
     final locked = result['agreement'] as Map<String, dynamic>?;
-    final expired = !DateTime.parse(result['expires_at'] as String)
-        .isAfter(DateTime.now());
+    final timeLeft = _timeLeft!;
+    final expired = timeLeft.inMicroseconds <= 0;
+    final secondsLeft = (timeLeft.inMilliseconds + 999) ~/ 1000;
+    final minutes = secondsLeft ~/ 60;
+    final seconds = (secondsLeft % 60).toString().padLeft(2, '0');
     final role = widget.driver ? 'driver' : 'customer';
 
     return ListView(
@@ -376,6 +394,11 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
             'Your initial offer · ${_rupees(result['own_quote_paisa'] as int)}',
           ),
         ],
+        if (!expired &&
+            locked == null &&
+            result['rejected_by'] == null &&
+            result['customer_cancelled'] != true)
+          Text('Time left · $minutes:$seconds'),
         for (final entry in offers)
           ListTile(
             title: Text(_rupees(entry['amount_paisa'] as int)),

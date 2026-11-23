@@ -34,6 +34,8 @@ class _RideApi extends RideApi {
   bool collectsQuotes = false;
   int availableQuotes = 5;
   int offerReads = 0;
+  DateTime? offersServerTime;
+  DateTime? offersExpiry;
   String? quoteOutcome;
   int? chosenQuote;
 
@@ -92,9 +94,10 @@ class _RideApi extends RideApi {
   Future<Map<String, dynamic>> fareOffers(int id) async {
     offerReads++;
     return {
-      'expires_at': DateTime.now()
-          .add(const Duration(minutes: 10))
-          .toIso8601String(),
+      'expires_at':
+          (offersExpiry ?? DateTime.now().add(const Duration(minutes: 10)))
+              .toIso8601String(),
+      'server_time': offersServerTime?.toIso8601String(),
       'quote_outcome': quoteOutcome,
       'own_quote_paisa': 150000,
       'collecting_quotes': collectsQuotes && chosenQuote == null,
@@ -175,6 +178,30 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Offer time uses server time and disappears at expiry', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final server = DateTime.utc(2020, 1, 1);
+    final api = _RideApi()
+      ..offersServerTime = server
+      ..offersExpiry = server.add(const Duration(seconds: 100));
+    await tester.pumpWidget(
+      MaterialApp(home: FareOffersScreen(api: api, rideId: 1, driver: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(RegExp(r'Time left · 1:(39|40)')),
+      findsOneWidget,
+    );
+    api.offersServerTime = server.add(const Duration(seconds: 100));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Time left'), findsNothing);
+    expect(find.text('This fare negotiation has expired.'), findsOneWidget);
+    expect(find.text('Send counteroffer'), findsNothing);
+  });
+
   testWidgets('Customer can cancel a booking only after confirmation', (
     tester,
   ) async {

@@ -342,7 +342,7 @@ def _negotiation_participant(
                negotiation.destination_latitude, negotiation.destination_longitude,
                negotiation.driver_user_id, negotiation.expires_at,
                negotiation.rejected_by, negotiation.rejected_offer_id, negotiation.multi_offer,
-               negotiation.customer_cancelled_at,
+               negotiation.customer_cancelled_at, clock_timestamp() AS server_time,
                negotiation.expires_at > clock_timestamp() AS is_open
         FROM ride_negotiations AS negotiation
         JOIN rides ON rides.id = negotiation.ride_id
@@ -408,6 +408,7 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                     "quote_outcome": outcome,
                     "own_quote_paisa": ride["own_quote_paisa"],
                     "expires_at": ride["expires_at"],
+                    "server_time": ride["server_time"],
                     "offers": [],
                 }
             agreement = _fare_agreement(cur, ride_id)
@@ -458,6 +459,7 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                 quotes = cur.fetchall()
             return {
                 "expires_at": ride["expires_at"],
+                "server_time": ride["server_time"],
                 "offers": offers,
                 "quote_outcome": (
                     "selected" if role == "driver" and not collecting and quotes else None
