@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'admin_return_rules_screen.dart';
 import 'booking_choices.dart';
 import 'ride_api.dart';
 
@@ -216,6 +217,20 @@ class _AdminPricingScreenState extends State<AdminPricingScreen> {
                 _vehicle,
                 (vehicle) => _vehicle = vehicle,
               ),
+              if (_mode == 'city_to_city')
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => AdminReturnRulesScreen(
+                              api: widget.api,
+                              vehicle: _vehicle,
+                            ),
+                          ),
+                        ),
+                  child: const Text('Manage return costs'),
+                ),
               if (_busy) const LinearProgressIndicator(),
               if (_error case final error?)
                 Text(

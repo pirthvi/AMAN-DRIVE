@@ -7,6 +7,40 @@ class _PricingApi extends RideApi {
   _PricingApi() : super('test');
   Map<String, Object?>? saved;
 
+  Map<String, Object?>? returnUpdate;
+  String? vehicleRequested;
+
+  @override
+  Future<List<Map<String, dynamic>>> returnRules(String vehicle) async {
+    vehicleRequested = vehicle;
+    return [
+      {
+        'id': 12,
+        'route_key': 'town-a-to-town-b',
+        'origin': {'south': 25.2, 'north': 25.4, 'west': 69.1, 'east': 69.3},
+        'destination': {
+          'south': 24.9,
+          'north': 25.1,
+          'west': 68.8,
+          'east': 69.0,
+        },
+        'empty_return_meters': 20000,
+        'empty_return_seconds': 1800,
+        'return_passenger_probability': 0.3,
+        'return_cost_factor': '0.5',
+      },
+    ];
+  }
+
+  @override
+  Future<void> saveReturnRule(
+    String vehicle,
+    Map<String, Object?> update,
+  ) async {
+    expect(vehicle, vehicleRequested);
+    returnUpdate = update;
+  }
+
   @override
   Future<Map<String, dynamic>?> pricingRule(
     String mode,
@@ -33,6 +67,44 @@ class _PricingApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Edits a vehicle return rule with confirmation', (tester) async {
+    final api = _PricingApi();
+    await tester.pumpWidget(MaterialApp(home: AdminPricingScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('Manage return costs'), findsNothing);
+    await tester.tap(find.text('Local City'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('City to City').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Manage return costs'));
+    await tester.pumpAndSettle();
+    expect(api.vehicleRequested, 'bike');
+    await tester.tap(find.text('town-a-to-town-b'));
+    await tester.pumpAndSettle();
+
+    final percent = find.widgetWithText(
+      TextFormField,
+      'Chance of finding a return passenger (%)',
+    );
+    await tester.ensureVisible(percent);
+    expect(find.text('30.00'), findsOneWidget);
+    await tester.enterText(percent, '37.25');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final review = find.text('Review rule');
+    await tester.ensureVisible(review);
+    await tester.tap(review);
+    await tester.pumpAndSettle();
+    expect(api.returnUpdate, isNull);
+    await tester.tap(find.text('Apply rule'));
+    await tester.pumpAndSettle();
+    expect(api.returnUpdate?['expected_rule_id'], 12);
+    expect(api.returnUpdate?['return_passenger_probability'], '0.3725');
+    expect(api.returnUpdate?['return_cost_factor'], '0.5000');
+    expect(api.returnUpdate?['origin'], containsPair('south', '25.2'));
+    expect(find.text('town-a-to-town-b'), findsOneWidget);
+  });
+
   testWidgets('Admin confirms exact paisa values and the loaded revision', (
     tester,
   ) async {

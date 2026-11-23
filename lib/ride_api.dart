@@ -149,6 +149,20 @@ class RideApi {
     return result['rule'] as Map<String, dynamic>?;
   }
 
+  Future<List<Map<String, dynamic>>> returnRules(String vehicle) async {
+    final data = await _send(
+      '/admin/pricing/return-rules/$vehicle',
+    ) as Map<String, dynamic>;
+    return (data['rules'] as List).cast<Map<String, dynamic>>();
+  }
+
+  Future<void> saveReturnRule(
+    String vehicle,
+    Map<String, Object?> update,
+  ) async {
+    await _send('/admin/pricing/return-rules/$vehicle', body: update);
+  }
+
   Future<bool> isApprovedDriver() async {
     final account = await _send('/auth/me') as Map<String, dynamic>;
     return account['driver_approval'] == 'approved';
