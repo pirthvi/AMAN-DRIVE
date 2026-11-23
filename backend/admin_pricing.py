@@ -3,7 +3,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.rows import dict_row
-from pydantic import BaseModel, ConfigDict, Field
+from psycopg.types.range import Range
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from auth import can_manage_pricing, connect_db, current_user
 from fares import BookingMode, VehicleType
@@ -104,3 +105,117 @@ def create_fare_rule(
             (row["id"], admin["user_id"]),
         )
         return {"rule": current_rule(conn, mode, vehicle)}
+
+
+class RouteArea(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    south: Decimal = Field(ge=-90, le=90, decimal_places=8)
+    north: Decimal = Field(ge=-90, le=90, decimal_places=8)
+    west: Decimal = Field(ge=-180, le=180, decimal_places=8)
+    east: Decimal = Field(ge=-180, le=180, decimal_places=8)
+
+    @model_validator(mode="after")
+    def ordered_bounds(self):
+        if self.south >= self.north or self.west >= self.east:
+            raise ValueError("South and west must be below north and east respectively")
+        return self
+
+    def ranges(self):
+        return Range(self.south, self.north, "[]"), Range(self.west, self.east, "[]")
+
+
+class ReturnRuleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_rule_id: RuleId | None
+    route_key: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$",
+    )]
+    origin: RouteArea
+    destination: RouteArea
+    empty_return_meters: Nonnegative
+    empty_return_seconds: Nonnegative
+    return_passenger_probability: Decimal = Field(ge=0, le=1, decimal_places=4)
+    return_cost_factor: Decimal = Field(ge=0, le=1, decimal_places=4)
+
+
+CURRENT_RETURN_RULES = """
+    SELECT DISTINCT ON (route_key) *
+    FROM intercity_return_rules
+    WHERE vehicle_type = %s AND effective_from <= clock_timestamp()
+    ORDER BY route_key, effective_from DESC
+"""
+
+RETURN_RULE_FIELDS = """
+    id, route_key, vehicle_type, effective_from,
+    json_build_object(
+        'south', lower(origin_latitudes), 'north', upper(origin_latitudes),
+        'west', lower(origin_longitudes), 'east', upper(origin_longitudes)
+    ) AS origin,
+    json_build_object(
+        'south', lower(destination_latitudes), 'north', upper(destination_latitudes),
+        'west', lower(destination_longitudes), 'east', upper(destination_longitudes)
+    ) AS destination,
+    empty_return_meters, empty_return_seconds, return_passenger_probability, return_cost_factor
+"""
+
+
+@router.get("/return-rules/{vehicle}", dependencies=[Depends(require_pricing_admin)])
+def list_return_rules(vehicle: VehicleType):
+    with connect_db() as conn:
+        conn.row_factory = dict_row
+        rows = conn.execute(
+            "SELECT " + RETURN_RULE_FIELDS + " FROM (" + CURRENT_RETURN_RULES
+            + ") AS current_rules ORDER BY route_key",
+            (vehicle,),
+        ).fetchall()
+        return {"rules": rows}
+
+
+@router.post("/return-rules/{vehicle}", status_code=201)
+def create_return_rule(
+    vehicle: VehicleType, body: ReturnRuleUpdate, admin=Depends(require_pricing_admin),
+):
+    bounds = (*body.origin.ranges(), *body.destination.ranges())
+    with connect_db() as conn:
+        conn.row_factory = dict_row
+        conn.execute("LOCK TABLE intercity_return_rules IN SHARE ROW EXCLUSIVE MODE")
+        current = conn.execute(
+            "SELECT id FROM (" + CURRENT_RETURN_RULES + ") AS current_rules WHERE route_key = %s",
+            (vehicle, body.route_key),
+        ).fetchone()
+        if body.expected_rule_id != (current["id"] if current else None):
+            raise HTTPException(409, "Return rules changed. Refresh the rules and retry.")
+
+        conflict = conn.execute(
+            "SELECT route_key FROM (" + CURRENT_RETURN_RULES + """) AS current_rules
+            WHERE route_key <> %s
+              AND origin_latitudes && %s::numrange AND origin_longitudes && %s::numrange
+              AND destination_latitudes && %s::numrange AND destination_longitudes && %s::numrange
+            LIMIT 1
+            """,
+            (vehicle, body.route_key, *bounds),
+        ).fetchone()
+        if conflict:
+            raise HTTPException(409, "This route overlaps " + conflict["route_key"])
+
+        row = conn.execute(
+            """
+            INSERT INTO intercity_return_rules
+                (route_key, vehicle_type, origin_latitudes, origin_longitudes,
+                 destination_latitudes, destination_longitudes, empty_return_meters,
+                 empty_return_seconds, return_passenger_probability, return_cost_factor,
+                 effective_from)
+            VALUES (%s, %s, %s::numrange, %s::numrange, %s::numrange, %s::numrange,
+                    %s, %s, %s, %s, clock_timestamp())
+            RETURNING
+            """ + RETURN_RULE_FIELDS,
+            (body.route_key, vehicle, *bounds, body.empty_return_meters,
+             body.empty_return_seconds, body.return_passenger_probability, body.return_cost_factor),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO return_rule_admin_audit (return_rule_id, admin_user_id) VALUES (%s, %s)",
+            (row["id"], admin["user_id"]),
+        )
+        return {"rule": row}
