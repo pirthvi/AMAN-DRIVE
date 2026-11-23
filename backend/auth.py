@@ -374,6 +374,76 @@ def _record_deletion_request(conn, user_id):
     return {"status": "pending", "requested_at": requested_at}
 
 
+@router.post("/admin/account-deletion-requests/{user_id}/complete")
+def complete_account_deletion(user_id: int, user=Depends(current_user)):
+    if not can_review_drivers(user["user_id"]):
+        raise HTTPException(403, "Admin access required")
+
+    with connect_db() as conn:
+        # Serialize the ride check and cleanup against ride creation and updates.
+        conn.execute("LOCK TABLE rides IN SHARE ROW EXCLUSIVE MODE")
+        account = conn.execute(
+            """
+            SELECT users.phone
+            FROM account_deletion_requests AS request
+            JOIN users ON users.id = request.user_id
+            WHERE request.user_id = %s
+            FOR UPDATE OF users, request
+            """,
+            (user_id,),
+        ).fetchone()
+        if account is None:
+            raise HTTPException(404, "Pending deletion request not found")
+
+        if conn.execute(
+            """
+            SELECT 1 FROM rides
+            WHERE (customer_user_id = %s OR driver_user_id = %s)
+              AND status IN ('requested', 'accepted', 'in_progress')
+            LIMIT 1
+            """,
+            (user_id, user_id),
+        ).fetchone():
+            raise HTTPException(409, "Resolve active rides before deleting this account")
+
+        conn.execute(
+            """
+            DELETE FROM rides
+            WHERE (customer_user_id = %s OR driver_user_id = %s)
+              AND (status <> 'completed'
+                   OR customer_user_id IS NULL OR driver_user_id IS NULL)
+            """,
+            (user_id, user_id),
+        )
+        conn.execute(
+            """
+            UPDATE rides
+            SET customer_user_id = NULLIF(customer_user_id, %s),
+                driver_user_id = NULLIF(driver_user_id, %s),
+                pickup = 'Pickup removed',
+                dropoff = 'Drop-off removed'
+            WHERE status = 'completed'
+              AND (customer_user_id = %s OR driver_user_id = %s)
+            """,
+            (user_id, user_id, user_id, user_id),
+        )
+        conn.execute("DELETE FROM otp_challenges WHERE phone = %s", (account[0],))
+        conn.execute("DELETE FROM auth_sessions WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM driver_profiles WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM user_roles WHERE user_id = %s", (user_id,))
+        conn.execute(
+            "DELETE FROM driver_review_audit WHERE driver_user_id = %s",
+            (str(user_id),),
+        )
+        conn.execute(
+            "UPDATE driver_review_audit SET reviewer_user_id = 'deleted' "
+            "WHERE reviewer_user_id = %s",
+            (str(user_id),),
+        )
+        conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+    return {"status": "completed"}
+
+
 from fastapi import Depends as _aman_depends
 from fastapi import HTTPException as _aman_http_error
 

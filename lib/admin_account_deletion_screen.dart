@@ -16,6 +16,47 @@ class _AdminAccountDeletionScreenState
     extends State<AdminAccountDeletionScreen> {
   late Future<List<Map<String, dynamic>>> _requests = widget.api
       .listDeletionRequests();
+  bool _busy = false;
+
+  Future<void> _complete(int userId) async {
+    setState(() => _busy = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Delete account #$userId?'),
+          content: const Text(
+            'This permanently deletes the account and its driver documents. '
+            'Completed rides kept for the other participant will have '
+            'pickup and drop-off removed.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Delete account'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      await widget.api.completeAccountDeletion(userId);
+      if (!mounted) return;
+      setState(() => _requests = widget.api.listDeletionRequests());
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Account deleted.')));
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() => _requests = widget.api.listDeletionRequests());
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -69,7 +110,12 @@ class _AdminAccountDeletionScreenState
                   title: Text('Account #${request['user_id']}'),
                   subtitle: Text('$date · $time\n$rideStatus'),
                   isThreeLine: true,
-                  trailing: const Text('Pending'),
+                  trailing: TextButton(
+                    onPressed: _busy || activeRide != false
+                        ? null
+                        : () => _complete(request['user_id'] as int),
+                    child: const Text('Review deletion'),
+                  ),
                 );
               },
             );
