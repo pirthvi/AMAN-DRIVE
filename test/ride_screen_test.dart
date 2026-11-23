@@ -49,6 +49,14 @@ class _RideApi extends RideApi {
     skipped = true;
   }
 
+  bool canCancelBooking = false;
+  bool bookingCancelled = false;
+
+  @override
+  Future<void> cancelFareBooking(int id) async {
+    bookingCancelled = true;
+  }
+
   bool canRejectOffer = false;
   String? rejectedBy;
 
@@ -95,6 +103,8 @@ class _RideApi extends RideApi {
       ],
       'agreement': null,
       'can_skip': !skipped,
+      'can_cancel': canCancelBooking && !bookingCancelled,
+      'customer_cancelled': bookingCancelled,
       'can_reject': canRejectOffer && rejectedBy == null,
       'rejected_by': rejectedBy,
       'offers': [
@@ -159,6 +169,29 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Customer can cancel a booking only after confirmation', (
+    tester,
+  ) async {
+    final api = _RideApi()..canCancelBooking = true;
+    await tester.pumpWidget(
+      MaterialApp(home: FareOffersScreen(api: api, rideId: 1, driver: false)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel booking'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep booking'));
+    await tester.pumpAndSettle();
+    expect(api.bookingCancelled, isFalse);
+
+    await tester.tap(find.text('Cancel booking'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Cancel booking'));
+    await tester.pumpAndSettle();
+    expect(api.bookingCancelled, isTrue);
+    expect(find.text('The customer cancelled this booking.'), findsOneWidget);
+    expect(find.text('Cancel booking'), findsNothing);
+  });
+
   testWidgets('Customer ride list shows quote count and confirmation status', (
     tester,
   ) async {

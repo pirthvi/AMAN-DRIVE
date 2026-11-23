@@ -164,6 +164,10 @@ class RideApi {
     await _send('/rides/$id/offers/select-driver', body: {'quote_id': quoteId});
   }
 
+  Future<void> cancelFareBooking(int id) async {
+    await _send('/rides/$id/offers/cancel', body: const {});
+  }
+
   Future<void> skipFare(int id, int offerId) async {
     await _send('/rides/$id/offers/skip', body: {'offer_id': offerId});
   }

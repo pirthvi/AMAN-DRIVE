@@ -9,6 +9,7 @@ const _outcomes = {
   'selected': 'Selected · Fare confirmation pending',
   'not_selected': 'Customer chose another driver',
   'closed': 'Offers closed',
+  'cancelled': 'Customer cancelled the booking',
   'accepted': 'Fare locked',
   'in_progress': 'Ride in progress',
   'completed': 'Ride completed',

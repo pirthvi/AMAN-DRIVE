@@ -138,6 +138,7 @@ def list_own_rides(user=Depends(current_user)):
                 LEFT JOIN LATERAL (
                     SELECT TRUE AS negotiated,
                            CASE
+                               WHEN negotiation.customer_cancelled_at IS NOT NULL THEN 'cancelled'
                                WHEN negotiation.rejected_by IS NOT NULL THEN 'rejected'
                                WHEN rides.status = 'cancelled'
                                  OR (rides.status = 'requested'
@@ -341,6 +342,7 @@ def _negotiation_participant(
                negotiation.destination_latitude, negotiation.destination_longitude,
                negotiation.driver_user_id, negotiation.expires_at,
                negotiation.rejected_by, negotiation.rejected_offer_id, negotiation.multi_offer,
+               negotiation.customer_cancelled_at,
                negotiation.expires_at > clock_timestamp() AS is_open
         FROM ride_negotiations AS negotiation
         JOIN rides ON rides.id = negotiation.ride_id
@@ -397,9 +399,9 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
             ride, role = _negotiation_participant(cur, ride_id, user, include_quote_outcome=True)
             if role == "quote_viewer":
                 if ride["driver_user_id"] is not None:
-                    outcome = "not_selected"
+                    outcome = "cancelled" if ride["customer_cancelled_at"] else "not_selected"
                 elif not ride["is_open"] or ride["status"] != "requested":
-                    outcome = "closed"
+                    outcome = "cancelled" if ride["customer_cancelled_at"] else "closed"
                 else:
                     raise HTTPException(404, "Fare negotiation not found")
                 return {
@@ -467,6 +469,8 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                 "quotes": quotes,
                 "agreement": agreement,
                 "rejected_by": ride["rejected_by"],
+                "customer_cancelled": ride["customer_cancelled_at"] is not None,
+                "can_cancel": role == "customer" and ride["status"] == "requested" and ride["is_open"],
                 "can_skip": (
                     role == "driver" and ride["driver_user_id"] is None
                     and ride["status"] == "requested" and ride["is_open"]
@@ -504,6 +508,31 @@ def counter_fare_offer(ride_id: int, body: Counteroffer, user=Depends(current_us
                     (user["user_id"], ride_id),
                 )
             return _insert_offer(cur, ride_id, role, body.amount_paisa)
+
+
+@router.post("/{ride_id}/offers/cancel")
+def cancel_customer_booking(ride_id: int, user=Depends(current_user)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("LOCK TABLE rides IN ROW EXCLUSIVE MODE")
+        ride, role = _negotiation_participant(cur, ride_id, user, lock=True)
+        if role != "customer":
+            raise HTTPException(403, "Only the ride customer can cancel this booking")
+        if ride["customer_cancelled_at"] is not None:
+            return {"status": "cancelled"}
+        cur.execute("SELECT clock_timestamp() AS now")
+        if ride["status"] != "requested" or ride["expires_at"] <= cur.fetchone()["now"]:
+            raise HTTPException(409, "Only open, unconfirmed bookings can be cancelled")
+
+        cur.execute("UPDATE rides SET status = 'cancelled' WHERE id = %s", (ride_id,))
+        cur.execute(
+            """
+            UPDATE ride_negotiations
+            SET customer_cancelled_at = clock_timestamp()
+            WHERE ride_id = %s
+            """,
+            (ride_id,),
+        )
+        return {"status": "cancelled"}
 
 
 @router.post("/{ride_id}/offers/skip")
@@ -816,6 +845,7 @@ def list_driver_quotes(
             """
             SELECT quote.id, quote.ride_id, quote.amount_paisa,
                 CASE
+                    WHEN negotiation.customer_cancelled_at IS NOT NULL THEN 'cancelled'
                     WHEN negotiation.driver_user_id <> quote.driver_user_id THEN 'not_selected'
                     WHEN negotiation.driver_user_id = quote.driver_user_id
                          AND ride.status IN ('accepted', 'in_progress', 'completed') THEN ride.status

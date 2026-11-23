@@ -479,6 +479,7 @@ class _RideScreenState extends State<RideScreen> {
       'collecting' => 'Driver offers (${ride['driver_quote_count'] ?? 0}/5)',
       'negotiating' => 'Fare confirmation pending',
       'rejected' => 'Fare offer rejected',
+      'cancelled' => 'Booking cancelled',
       'expired' => 'Fare offers expired',
       _ => (ride['status'] as String).replaceAll('_', ' '),
     };

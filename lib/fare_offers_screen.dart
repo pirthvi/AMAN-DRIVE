@@ -55,7 +55,9 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
       if (offers?['agreement'] != null ||
           offers?['rejected_by'] != null ||
           offers?['quote_outcome'] == 'not_selected' ||
-          offers?['quote_outcome'] == 'closed') {
+          offers?['quote_outcome'] == 'closed' ||
+          offers?['quote_outcome'] == 'cancelled' ||
+          offers?['customer_cancelled'] == true) {
         return;
       }
       _refresh();
@@ -123,6 +125,28 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
           .showSnackBar(SnackBar(content: Text('$error')));
       _refresh();
     }
+  }
+
+  Future<void> _cancelBooking() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cancel this booking?'),
+        content: const Text('The ride request and its fare offers will close.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Keep booking'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Cancel booking'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _submit(() => widget.api.cancelFareBooking(widget.rideId));
   }
 
   Future<void> _reject(int offerId) async {
@@ -307,7 +331,9 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
       );
     }
     final outcome = result['quote_outcome'];
-    if (outcome == 'not_selected' || outcome == 'closed') {
+    if (outcome == 'not_selected' ||
+        outcome == 'closed' ||
+        outcome == 'cancelled') {
       final amount = _rupees(result['own_quote_paisa'] as int);
       return ListView(
         padding: const EdgeInsets.all(24),
@@ -315,6 +341,8 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
           Text(
             outcome == 'not_selected'
                 ? 'The customer chose another driver.'
+                : outcome == 'cancelled'
+                ? 'The customer cancelled this booking.'
                 : 'Fare offers have closed for this ride.',
           ),
           Text('Your offer · $amount'),
@@ -363,7 +391,9 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Open ride'),
           ),
-        ] else if (result['rejected_by'] case final String rejectedBy)
+        ] else if (result['customer_cancelled'] == true)
+          const Text('The customer cancelled this booking.')
+        else if (result['rejected_by'] case final String rejectedBy)
           Text(
             rejectedBy == 'driver'
                 ? 'The driver rejected the fare offer.'
@@ -436,6 +466,11 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
             ),
           ],
         ],
+        if (!widget.driver && result['can_cancel'] == true && !expired)
+          OutlinedButton(
+            onPressed: _actionsDisabled ? null : _cancelBooking,
+            child: const Text('Cancel booking'),
+          ),
         if (_busy) const LinearProgressIndicator(),
       ],
     );
