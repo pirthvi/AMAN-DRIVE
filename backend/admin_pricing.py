@@ -1,4 +1,3 @@
-import os
 from decimal import Decimal
 from typing import Annotated
 
@@ -6,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
-from auth import connect_db, current_user
+from auth import can_manage_pricing, connect_db, current_user
 from fares import BookingMode, VehicleType
 
 router = APIRouter(prefix="/admin/pricing", tags=["Admin pricing"])
@@ -33,10 +32,7 @@ class FareRuleUpdate(BaseModel):
 
 
 def require_pricing_admin(user=Depends(current_user)):
-    allowed_ids = {
-        entry.strip() for entry in os.getenv("AMAN_PRICING_ADMIN_IDS", "").split(",")
-    }
-    if str(user["user_id"]) not in allowed_ids:
+    if not can_manage_pricing(user["user_id"]):
         raise HTTPException(403, "Pricing admin access required")
     return user
 

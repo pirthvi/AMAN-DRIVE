@@ -36,6 +36,7 @@ class _OtpScreenState extends State<OtpScreen> {
   String? _error;
   RideApi? _session;
   bool _canReviewDrivers = false;
+  bool _canManagePricing = false;
 
   @override
   void initState() {
@@ -109,6 +110,7 @@ class _OtpScreenState extends State<OtpScreen> {
                   api: api,
                   driver: driver,
                   canReviewDrivers: _canReviewDrivers,
+                  canManagePricing: _canManagePricing,
                 ),
         ),
       );
@@ -131,6 +133,7 @@ class _OtpScreenState extends State<OtpScreen> {
       throw Exception('Login token missing. Please sign in again.');
     }
     _canReviewDrivers = result['can_review_drivers'] == true;
+    _canManagePricing = result['can_manage_pricing'] == true;
     return RideApi(token);
   }
 

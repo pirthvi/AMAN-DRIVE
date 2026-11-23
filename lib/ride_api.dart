@@ -137,6 +137,18 @@ class RideApi {
     );
   }
 
+  Future<Map<String, dynamic>?> pricingRule(
+    String mode,
+    String vehicle, {
+    Map<String, Object?>? update,
+  }) async {
+    final result = await _send(
+      '/admin/pricing/fare-rules/$mode/$vehicle',
+      body: update,
+    ) as Map<String, dynamic>;
+    return result['rule'] as Map<String, dynamic>?;
+  }
+
   Future<bool> isApprovedDriver() async {
     final account = await _send('/auth/me') as Map<String, dynamic>;
     return account['driver_approval'] == 'approved';
@@ -146,7 +158,7 @@ class RideApi {
     await _send('/auth/account-deletion-request', body: const {});
   }
 
-  Future<dynamic> _send(String path, {Map<String, Object>? body}) async {
+  Future<dynamic> _send(String path, {Map<String, Object?>? body}) async {
     final base = AuthApi.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) throw Exception('Server address missing.');
     final uri = Uri.parse('$base$path');

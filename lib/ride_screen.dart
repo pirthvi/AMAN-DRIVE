@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'account_menu.dart';
 import 'address_lookup.dart';
 import 'admin_applications_screen.dart';
+import 'admin_pricing_screen.dart';
 import 'booking_choices.dart';
 import 'driver_commission_screen.dart';
 import 'fare_offers_screen.dart';
@@ -16,11 +17,13 @@ class RideScreen extends StatefulWidget {
     required this.api,
     required this.driver,
     this.canReviewDrivers = false,
+    this.canManagePricing = false,
   });
 
   final RideApi api;
   final bool driver;
   final bool canReviewDrivers;
+  final bool canManagePricing;
 
   @override
   State<RideScreen> createState() => _RideScreenState();
@@ -277,6 +280,19 @@ class _RideScreenState extends State<RideScreen> {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
+            if (widget.canManagePricing)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => AdminPricingScreen(api: widget.api),
+                    ),
+                  ),
+                  icon: const Icon(Icons.price_change_outlined),
+                  label: const Text('Manage fares'),
+                ),
+              ),
             if (!widget.driver) ...[
               Form(
                 key: _form,

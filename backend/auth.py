@@ -25,6 +25,12 @@ def can_review_drivers(user_id):
     return str(user_id) in allowed
 
 
+def can_manage_pricing(user_id):
+    return str(user_id) in {
+        entry.strip() for entry in os.getenv("AMAN_PRICING_ADMIN_IDS", "").split(",")
+    }
+
+
 def connect_db():
     return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "db"),
@@ -272,6 +278,7 @@ def _verify_otp(body, *, deletion=False):
                         "user_id": user_id,
                         "selected_role": body.role,
                         "can_review_drivers": can_review_drivers(user_id),
+                        "can_manage_pricing": can_manage_pricing(user_id),
                     }
 
     if result is None:
