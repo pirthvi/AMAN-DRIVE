@@ -36,9 +36,13 @@ service to enable customer road-distance previews. Use HTTPS outside a private
 network. The routing service receives the selected pickup and destination
 coordinates and must support the `driving` profile. No provider is configured
 by default. With a vehicle selected, the route preview includes a PKR estimate
-when an effective Local City fare rule and its driver costs are configured and
-the route supplies both distance and time. The estimate accounts for the
-configured pickup allowance and the initial 10% driver commission. An intercity
-estimate requires route-specific return costs, which are pending. The migrations
-include no tariffs. Previewing does not lock a booking price or create a
-commission ledger entry.
+when an effective fare rule and its driver costs are configured and the route
+supplies both distance and time. The estimate includes the configured pickup
+allowance and the initial 10% driver commission. Intercity previews also need
+one effective return rule for the vehicle and the trip direction. The expected
+empty return distance and time are weighted by the probability of returning
+empty and the configured return-cost factor. Missing or overlapping matches
+leave the fare unavailable. Return probabilities are configured inputs.
+Confirmed return bookings and automatic demand analysis are pending. The
+migrations include no tariffs. Previewing does not lock the booking price or
+create a commission ledger entry.

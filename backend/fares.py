@@ -24,9 +24,33 @@ def sustainable_fare(required_driver_paisa):
     return floor
 
 
-def estimate_fare(conn, booking_mode, vehicle_type, distance_meters, duration_seconds):
-    # Intercity estimates need a route-specific return cost before they can be shown.
-    if booking_mode != "local_city" or duration_seconds is None:
+def _intercity_return_rule(conn, vehicle_type, pickup, destination):
+    matches = conn.execute(
+        """
+        SELECT id, empty_return_meters, empty_return_seconds,
+               return_passenger_probability, return_cost_factor
+        FROM (
+            SELECT DISTINCT ON (route_key) *
+            FROM intercity_return_rules
+            WHERE vehicle_type = %s AND effective_from <= NOW()
+            ORDER BY route_key, effective_from DESC
+        ) AS current_rules
+        WHERE origin_latitudes @> %s::numeric
+          AND origin_longitudes @> %s::numeric
+          AND destination_latitudes @> %s::numeric
+          AND destination_longitudes @> %s::numeric
+        LIMIT 2
+        """,
+        (vehicle_type, *pickup, *destination),
+    ).fetchall()
+    return matches[0] if len(matches) == 1 else None
+
+
+def estimate_fare(
+    conn, booking_mode, vehicle_type, distance_meters, duration_seconds,
+    *, pickup=None, destination=None,
+):
+    if duration_seconds is None:
         return None
 
     rule = conn.execute(
@@ -57,13 +81,24 @@ def estimate_fare(conn, booking_mode, vehicle_type, distance_meters, duration_se
     kilometers = Decimal(str(distance_meters)) / 1000
     covered_kilometers = kilometers + Decimal(pickup_meters) / 1000
     covered_hours = (Decimal(str(duration_seconds)) + pickup_seconds) / 3600
+    return_rule_id = None
+    if booking_mode == "city_to_city":
+        if pickup is None or destination is None:
+            return None
+        return_rule = _intercity_return_rule(conn, vehicle_type, pickup, destination)
+        if return_rule is None:
+            return None
+        return_rule_id, empty_meters, empty_seconds, passenger_probability, cost_factor = return_rule
+        expected_share = (1 - passenger_probability) * cost_factor
+        covered_kilometers += Decimal(empty_meters) * expected_share / 1000
+        covered_hours += Decimal(empty_seconds) * expected_share / 3600
     running_cost = fuel_liters * fuel_price / 100 + maintenance + tyres + depreciation
     required = covered_kilometers * running_cost + covered_hours * hourly_earnings
     floor = sustainable_fare(required)
     fare = max(Decimal(minimum), base + kilometers * per_kilometer)
     amount = max(floor, int(fare.to_integral_value(rounding=ROUND_HALF_UP)))
     commission = transport_commission(amount)
-    return {
+    result = {
         "currency": "PKR",
         "amount_paisa": amount,
         "rule_id": rule_id,
@@ -71,3 +106,6 @@ def estimate_fare(conn, booking_mode, vehicle_type, distance_meters, duration_se
         "commission_paisa": commission,
         "driver_after_commission_paisa": amount - commission,
     }
+    if return_rule_id is not None:
+        result["return_rule_id"] = return_rule_id
+    return result

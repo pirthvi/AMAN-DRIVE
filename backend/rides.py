@@ -85,7 +85,9 @@ def preview_route(body: RoutePreviewRequest, user=Depends(current_user)):
             duration = None
         with connect_db() as conn:
             result["fare"] = estimate_fare(
-                conn, body.booking_mode, body.vehicle_type, distance, duration
+                conn, body.booking_mode, body.vehicle_type, distance, duration,
+                pickup=(body.pickup.latitude, body.pickup.longitude),
+                destination=(body.destination.latitude, body.destination.longitude),
             )
     return result
 
