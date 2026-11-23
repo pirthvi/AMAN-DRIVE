@@ -159,13 +159,17 @@ def list_available_rides(user=Depends(require_approved_driver)):
                              OR (negotiation.driver_user_id IS NOT NULL
                                  AND negotiation.driver_user_id <> %s))
                   )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ride_driver_offer_skips AS skip
+                      WHERE skip.ride_id = rides.id AND skip.driver_user_id = %s
+                  )
                   AND (vehicle_type IS NULL OR vehicle_type = (
                       SELECT details ->> 'vehicle_type'
                       FROM driver_applications WHERE user_id = %s
                   ))
                 ORDER BY created_at ASC, id ASC
                 """,
-                (user["user_id"], user["user_id"], user["user_id"]),
+                (user["user_id"],) * 4,
             )
             return cur.fetchall()
 
@@ -302,7 +306,7 @@ def _insert_offer(cur, ride_id, role, amount):
     return cur.fetchone()
 
 
-def _negotiation_participant(cur, ride_id, user, *, lock=False):
+def _negotiation_participant(cur, ride_id, user, *, lock=False, allow_skipped=False):
     statement = """
         SELECT rides.customer_user_id, rides.status, rides.vehicle_type,
                rides.booking_mode, rides.pickup_latitude, rides.pickup_longitude,
@@ -329,9 +333,15 @@ def _negotiation_participant(cur, ride_id, user, *, lock=False):
             if (ride["driver_user_id"] is None and ride["status"] == "requested"
                     and ride["is_open"]):
                 cur.execute(
-                    "SELECT details ->> 'vehicle_type' AS vehicle_type "
-                    "FROM driver_applications WHERE user_id = %s",
-                    (uid,),
+                    """
+                    SELECT details ->> 'vehicle_type' AS vehicle_type
+                    FROM driver_applications
+                    WHERE user_id = %s AND (%s OR NOT EXISTS (
+                        SELECT 1 FROM ride_driver_offer_skips
+                        WHERE ride_id = %s AND driver_user_id = %s
+                    ))
+                    """,
+                    (uid, allow_skipped, ride_id, uid),
                 )
                 application = cur.fetchone()
                 if application is not None and application["vehicle_type"] == ride["vehicle_type"]:
@@ -380,6 +390,10 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                 "offers": offers,
                 "agreement": agreement,
                 "rejected_by": ride["rejected_by"],
+                "can_skip": (
+                    role == "driver" and ride["driver_user_id"] is None
+                    and ride["status"] == "requested" and ride["is_open"]
+                ),
                 "can_reject": bool(
                     ride["status"] == "requested" and ride["is_open"] and offers
                     and offers[-1]["offered_by"] != role
@@ -411,6 +425,23 @@ def counter_fare_offer(ride_id: int, body: Counteroffer, user=Depends(current_us
                     (user["user_id"], ride_id),
                 )
             return _insert_offer(cur, ride_id, role, body.amount_paisa)
+
+
+@router.post("/{ride_id}/offers/skip")
+def skip_fare_offer(ride_id: int, body: OfferSelection, user=Depends(require_approved_driver)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ride, role = _negotiation_participant(cur, ride_id, user, lock=True, allow_skipped=True)
+        if role != "driver" or ride["driver_user_id"] is not None:
+            raise HTTPException(409, "This offer is already in negotiation")
+        _require_current_offer(cur, ride, ride_id, body.offer_id)
+        cur.execute(
+            """
+            INSERT INTO ride_driver_offer_skips (ride_id, driver_user_id)
+            VALUES (%s, %s) ON CONFLICT DO NOTHING
+            """,
+            (ride_id, user["user_id"]),
+        )
+    return {"status": "skipped"}
 
 
 @router.post("/{ride_id}/offers/reject")

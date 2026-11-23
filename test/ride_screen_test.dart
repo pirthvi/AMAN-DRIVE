@@ -11,6 +11,14 @@ class _RideApi extends RideApi {
   int deletionRequests = 0;
 
   bool driverAssented = false;
+  bool skipped = false;
+
+  @override
+  Future<void> skipFare(int id, int offerId) async {
+    expect(offerId, 17);
+    skipped = true;
+  }
+
   bool canRejectOffer = false;
   String? rejectedBy;
 
@@ -47,6 +55,7 @@ class _RideApi extends RideApi {
         .add(const Duration(minutes: 10))
         .toIso8601String(),
     'agreement': null,
+    'can_skip': !skipped,
     'can_reject': canRejectOffer && rejectedBy == null,
     'rejected_by': rejectedBy,
     'offers': [
@@ -70,8 +79,9 @@ class _RideApi extends RideApi {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> list({required bool driver}) async =>
-      rides.where((ride) => !driver || ride['status'] == 'requested').toList();
+  Future<List<Map<String, dynamic>>> list({required bool driver}) async => rides
+      .where((ride) => !driver || (ride['status'] == 'requested' && !skipped))
+      .toList();
 
   @override
   Future<List<Map<String, dynamic>>> listAssigned() async =>
@@ -109,6 +119,32 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Driver skips an opening offer and returns to available rides', (
+    tester,
+  ) async {
+    final api = _RideApi();
+    api.rides.add({
+      'id': 1,
+      'pickup': 'A',
+      'dropoff': 'B',
+      'status': 'requested',
+      'negotiated': true,
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: true)),
+    );
+    await tester.pumpAndSettle();
+    final offers = find.text('Fare offers');
+    await tester.ensureVisible(offers);
+    await tester.tap(offers);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Skip offer'));
+    await tester.pumpAndSettle();
+    expect(api.skipped, isTrue);
+    expect(find.text('No available rides.'), findsOneWidget);
+  });
+
   testWidgets('Rejecting a fare requires confirmation and closes the offer', (
     tester,
   ) async {

@@ -68,6 +68,21 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
     }
   }
 
+  Future<void> _skip(int offerId) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.api.skipFare(widget.rideId, offerId);
+      if (mounted) Navigator.of(context).pop(false);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('$error')));
+      _refresh();
+    }
+  }
+
   Future<void> _reject(int offerId) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -212,6 +227,11 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
                     child: Text(
                       'Lock fare · ${_rupees(latest['amount_paisa'] as int)}',
                     ),
+                  ),
+                if (widget.driver && result['can_skip'] == true)
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => _skip(id),
+                    child: const Text('Skip offer'),
                   ),
                 if (result['can_reject'] == true)
                   OutlinedButton(
