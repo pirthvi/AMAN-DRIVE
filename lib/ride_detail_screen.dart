@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 
 import 'ride_api.dart';
 
+typedef _WaitingResult = ({Map<String, dynamic>? data, bool failed});
+typedef _RideDetails = ({
+  Map<String, dynamic> ride,
+  Future<_WaitingResult>? waiting,
+});
+
 class RideDetailScreen extends StatefulWidget {
   const RideDetailScreen({
     super.key,
@@ -19,17 +25,39 @@ class RideDetailScreen extends StatefulWidget {
 }
 
 class _RideDetailScreenState extends State<RideDetailScreen> {
-  late Future<Map<String, dynamic>> _ride;
+  late Future<_RideDetails> _ride;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _ride = widget.api.getRide(widget.rideId);
+    _ride = _loadRide();
+  }
+
+  Future<_RideDetails> _loadRide() async {
+    final ride = await widget.api.getRide(widget.rideId);
+    final status = ride['status'];
+    return (
+      ride: ride,
+      waiting: mounted && (status == 'in_progress' || status == 'completed')
+          ? _loadWaiting()
+          : null,
+    );
+  }
+
+  Future<_WaitingResult> _loadWaiting() async {
+    try {
+      return (
+        data: await widget.api.waitingCharge(widget.rideId),
+        failed: false,
+      );
+    } catch (_) {
+      return (data: null, failed: true);
+    }
   }
 
   void _refresh() {
-    final ride = widget.api.getRide(widget.rideId);
+    final ride = _loadRide();
     setState(() {
       _ride = ride;
     });
@@ -53,6 +81,135 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
     }
   }
 
+  Future<void> _requestWaiting() async {
+    final form = GlobalKey<FormState>();
+    var text = '';
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Request waiting charge'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Waiting minutes'),
+            onChanged: (value) => text = value.trim(),
+            validator: (_) {
+              final number = int.tryParse(text);
+              return number == null || number < 1 || number > 1440
+                  ? 'Enter a whole number from 1 to 1440.'
+                  : null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, int.parse(text));
+              }
+            },
+            child: const Text('Send request'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || minutes == null) return;
+    await _advance((id) => widget.api.requestWaitingCharge(id, minutes));
+  }
+
+  String _pkr(int paisa) => 'PKR ${(paisa / 100).toStringAsFixed(2)}';
+
+  Widget _waitingDetails(Future<_WaitingResult> future, String rideStatus) =>
+      FutureBuilder(
+        future: future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const LinearProgressIndicator();
+          }
+          final result = snapshot.requireData;
+          if (result.failed) {
+            return const Text(
+              'Could not load waiting charges. Refresh status to retry.',
+            );
+          }
+          final data = result.data!;
+          final fare = data['fare_paisa'] as int?;
+          if (fare == null) return const SizedBox.shrink();
+          final request = data['request'] as Map<String, dynamic>?;
+          final status = request?['status'] as String?;
+          final amount = request?['amount_paisa'] as int?;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                title: const Text('Agreed fare'),
+                trailing: Text(_pkr(fare)),
+              ),
+              if (request != null && amount != null)
+                ListTile(
+                  title: Text('Waiting charge · ${_pkr(amount)}'),
+                  subtitle: Text(
+                    '${request['minutes']} minutes · ${switch (status) {
+                      'pending' => 'Awaiting customer approval',
+                      'approved' => 'Approved by customer',
+                      'declined' => 'Declined by customer',
+                      'expired' => 'Ride ended before approval',
+                      _ => status ?? '',
+                    }}',
+                  ),
+                ),
+              ListTile(
+                title: const Text('Total payable'),
+                trailing: Text(_pkr(data['total_paisa'] as int)),
+              ),
+              if (widget.driver && data['can_request'] == true)
+                OutlinedButton(
+                  onPressed: _saving ? null : _requestWaiting,
+                  child: const Text('Request waiting charge'),
+                ),
+              if (!widget.driver &&
+                  rideStatus == 'in_progress' &&
+                  status == 'pending' &&
+                  amount != null)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton(
+                      onPressed: _saving
+                          ? null
+                          : () => _advance(
+                              (id) => widget.api.decideWaitingCharge(
+                                id,
+                                approve: true,
+                              ),
+                            ),
+                      child: Text('Approve ${_pkr(amount)}'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _saving
+                          ? null
+                          : () => _advance(
+                              (id) => widget.api.decideWaitingCharge(
+                                id,
+                                approve: false,
+                              ),
+                            ),
+                      child: const Text('Decline waiting charge'),
+                    ),
+                  ],
+                ),
+            ],
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -67,7 +224,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         ],
       ),
       body: SafeArea(
-        child: FutureBuilder<Map<String, dynamic>>(
+        child: FutureBuilder<_RideDetails>(
           future: _ride,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
@@ -78,7 +235,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                 child: Text('Could not load ride. ${snapshot.error}'),
               );
             }
-            final ride = snapshot.requireData;
+            final details = snapshot.requireData;
+            final ride = details.ride;
             final status = ride['status'] as String;
             final latitude = ride['pickup_latitude'] as num?;
             final longitude = ride['pickup_longitude'] as num?;
@@ -105,6 +263,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                   title: const Text('Status'),
                   subtitle: Text(status.replaceAll('_', ' ')),
                 ),
+                if (details.waiting case final waiting?)
+                  _waitingDetails(waiting, status),
                 if (widget.driver && status == 'accepted')
                   FilledButton(
                     onPressed: _saving

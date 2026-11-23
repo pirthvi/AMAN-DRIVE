@@ -36,6 +36,20 @@ class RideApi {
     return await _send('/rides/$id') as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> waitingCharge(int id) async =>
+      await _send('/rides/$id/waiting') as Map<String, dynamic>;
+
+  Future<void> requestWaitingCharge(int id, int minutes) async {
+    await _send('/rides/$id/waiting', body: {'minutes': minutes});
+  }
+
+  Future<void> decideWaitingCharge(int id, {required bool approve}) async {
+    await _send(
+      '/rides/$id/waiting/decision',
+      body: {'decision': approve ? 'approved' : 'declined'},
+    );
+  }
+
   Future<void> start(int id) async {
     await _send('/rides/$id/start', body: const {});
   }
