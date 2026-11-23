@@ -6,10 +6,13 @@ import 'ride_api.dart';
 
 enum _Unit { pkr, whole, fuel }
 
+const _waitingRate = 'waiting_paisa_per_minute';
+
 const _fields = {
   'base_paisa': ('Base fare (PKR)', _Unit.pkr),
   'per_kilometer_paisa': ('Rate per kilometre (PKR)', _Unit.pkr),
   'minimum_paisa': ('Minimum fare (PKR)', _Unit.pkr),
+  _waitingRate: ('Waiting rate per minute (PKR)', _Unit.pkr),
   'fuel_liters_per_100_km': ('Fuel use (litres per 100 km)', _Unit.fuel),
   'fuel_paisa_per_liter': ('Fuel price per litre (PKR)', _Unit.pkr),
   'maintenance_paisa_per_km': ('Maintenance per kilometre (PKR)', _Unit.pkr),
@@ -247,10 +250,21 @@ class _AdminPricingScreenState extends State<AdminPricingScreen> {
                     keyboardType: TextInputType.numberWithOptions(
                       decimal: entry.value.$2 != _Unit.whole,
                     ),
-                    decoration: InputDecoration(labelText: entry.value.$1),
-                    validator: (value) => _parse(entry.key, value ?? '') == null
-                        ? 'Enter a valid value.'
-                        : null,
+                    decoration: InputDecoration(
+                      labelText: entry.value.$1,
+                      helperText: entry.key == _waitingRate
+                          ? 'Leave blank if no waiting rate is set.'
+                          : null,
+                    ),
+                    validator: (value) {
+                      final text = value?.trim() ?? '';
+                      if (entry.key == _waitingRate && text.isEmpty) {
+                        return null;
+                      }
+                      return _parse(entry.key, text) == null
+                          ? 'Enter a valid value.'
+                          : null;
+                    },
                   ),
                 const SizedBox(height: 20),
                 FilledButton(

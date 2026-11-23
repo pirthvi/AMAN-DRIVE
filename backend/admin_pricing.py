@@ -22,6 +22,7 @@ class FareRuleUpdate(BaseModel):
     base_paisa: Nonnegative
     per_kilometer_paisa: Nonnegative
     minimum_paisa: Nonnegative
+    waiting_paisa_per_minute: Nonnegative | None = None
     fuel_liters_per_100_km: Decimal = Field(ge=0, le=100, decimal_places=4)
     fuel_paisa_per_liter: Nonnegative
     maintenance_paisa_per_km: Nonnegative
@@ -43,6 +44,7 @@ def current_rule(conn, mode, vehicle):
         """
         SELECT rule.id, rule.booking_mode, rule.vehicle_type, rule.effective_from,
                rule.base_paisa, rule.per_kilometer_paisa, rule.minimum_paisa,
+               rule.waiting_paisa_per_minute,
                cost.fuel_liters_per_100_km, cost.fuel_paisa_per_liter,
                cost.maintenance_paisa_per_km, cost.tyres_paisa_per_km,
                cost.depreciation_paisa_per_km, cost.earnings_paisa_per_hour,
@@ -77,15 +79,20 @@ def create_fare_rule(
         if body.expected_rule_id != (previous["id"] if previous else None):
             raise HTTPException(409, "Pricing changed. Refresh the rule and retry.")
 
+        waiting_rate = body.waiting_paisa_per_minute
+        if previous is not None and "waiting_paisa_per_minute" not in body.model_fields_set:
+            waiting_rate = previous["waiting_paisa_per_minute"]
+
         row = conn.execute(
             """
             INSERT INTO fare_rules
                 (booking_mode, vehicle_type, base_paisa, per_kilometer_paisa,
-                 minimum_paisa, effective_from)
-            VALUES (%s, %s, %s, %s, %s, clock_timestamp())
+                 minimum_paisa, waiting_paisa_per_minute, effective_from)
+            VALUES (%s, %s, %s, %s, %s, %s, clock_timestamp())
             RETURNING id, effective_from
             """,
-            (mode, vehicle, body.base_paisa, body.per_kilometer_paisa, body.minimum_paisa),
+            (mode, vehicle, body.base_paisa, body.per_kilometer_paisa, body.minimum_paisa,
+             waiting_rate),
         ).fetchone()
         conn.execute(
             """
