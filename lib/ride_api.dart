@@ -50,6 +50,31 @@ class RideApi {
     );
   }
 
+  Future<Map<String, dynamic>> destinationChange(int id) async =>
+      await _send('/rides/$id/destination-change') as Map<String, dynamic>;
+
+  Future<void> proposeDestination(
+    int id,
+    String address,
+    double latitude,
+    double longitude,
+  ) async {
+    await _send(
+      '/rides/$id/destination-change',
+      body: {
+        'dropoff': address,
+        'destination': {'latitude': latitude, 'longitude': longitude},
+      },
+    );
+  }
+
+  Future<void> decideDestination(int id, {required bool approve}) async {
+    await _send(
+      '/rides/$id/destination-change/decision',
+      body: {'decision': approve ? 'approved' : 'declined'},
+    );
+  }
+
   Future<void> start(int id) async {
     await _send('/rides/$id/start', body: const {});
   }

@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'address_lookup.dart';
 import 'ride_api.dart';
 
-typedef _WaitingResult = ({Map<String, dynamic>? data, bool failed});
+typedef _ChargeResult = ({Map<String, dynamic>? data, bool failed});
 typedef _RideDetails = ({
   Map<String, dynamic> ride,
-  Future<_WaitingResult>? waiting,
+  Future<_ChargeResult>? waiting,
+  Future<_ChargeResult>? destination,
 });
 
 class RideDetailScreen extends StatefulWidget {
@@ -37,20 +39,22 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
   Future<_RideDetails> _loadRide() async {
     final ride = await widget.api.getRide(widget.rideId);
     final status = ride['status'];
+    final showCharges =
+        mounted && (status == 'in_progress' || status == 'completed');
     return (
       ride: ride,
-      waiting: mounted && (status == 'in_progress' || status == 'completed')
-          ? _loadWaiting()
+      waiting: showCharges ? _loadCharge(widget.api.waitingCharge) : null,
+      destination: showCharges
+          ? _loadCharge(widget.api.destinationChange)
           : null,
     );
   }
 
-  Future<_WaitingResult> _loadWaiting() async {
+  Future<_ChargeResult> _loadCharge(
+    Future<Map<String, dynamic>> Function(int) action,
+  ) async {
     try {
-      return (
-        data: await widget.api.waitingCharge(widget.rideId),
-        failed: false,
-      );
+      return (data: await action(widget.rideId), failed: false);
     } catch (_) {
       return (data: null, failed: true);
     }
@@ -123,9 +127,144 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
     await _advance((id) => widget.api.requestWaitingCharge(id, minutes));
   }
 
+  Future<void> _proposeDestination() async {
+    final form = GlobalKey<FormState>();
+    var address = '';
+    final proposed = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Propose new destination'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            autofocus: true,
+            maxLength: 500,
+            decoration: const InputDecoration(
+              labelText: 'Full address and city',
+            ),
+            onChanged: (value) => address = value.trim(),
+            validator: (_) => address.isEmpty ? 'Enter the new address.' : null,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, address);
+              }
+            },
+            child: const Text('Send proposal'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || proposed == null) return;
+    await _advance((id) async {
+      final point = await AddressLookup.destinationPoint(proposed);
+      if (!mounted) return;
+      if (point == null) {
+        throw Exception('Enter a more specific destination address.');
+      }
+      await widget.api.proposeDestination(
+        id,
+        proposed,
+        point.latitude,
+        point.longitude,
+      );
+    });
+  }
+
+  Widget _destinationDetails(
+    Future<_ChargeResult> future,
+    String rideStatus,
+  ) => FutureBuilder(
+    future: future,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const LinearProgressIndicator();
+      }
+      final result = snapshot.requireData;
+      if (result.failed) {
+        return const Text(
+          'Could not load destination changes. Refresh status to retry.',
+        );
+      }
+      final data = result.data!;
+      final request = data['request'] as Map<String, dynamic>?;
+      final address = request?['proposed_dropoff'] as String?;
+      if (request == null || address == null) {
+        if (!widget.driver || data['can_request'] != true) {
+          return const SizedBox.shrink();
+        }
+        if (!AddressLookup.available) {
+          return const Text(
+            'Use the Android app to look up and propose a new destination.',
+          );
+        }
+        return OutlinedButton(
+          onPressed: _saving ? null : _proposeDestination,
+          child: const Text('Propose new destination'),
+        );
+      }
+
+      final status = request['status'] as String;
+      final nextFare = _pkr(request['fare_paisa'] as int);
+      final currentFare = _pkr(data['original_fare_paisa'] as int);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            title: Text('New destination · $address'),
+            subtitle: Text(
+              'Original fare $currentFare · Revised fare $nextFare\n'
+              '${switch (status) {
+                'pending' => 'Awaiting customer approval',
+                'approved' => 'Destination change approved',
+                'declined' => 'Destination change declined',
+                'expired' => 'Ride ended before approval',
+                _ => status,
+              }}',
+            ),
+          ),
+          if (!widget.driver &&
+              rideStatus == 'in_progress' &&
+              status == 'pending')
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: _saving
+                      ? null
+                      : () => _advance(
+                          (id) =>
+                              widget.api.decideDestination(id, approve: true),
+                        ),
+                  child: Text('Approve destination · $nextFare'),
+                ),
+                OutlinedButton(
+                  onPressed: _saving
+                      ? null
+                      : () => _advance(
+                          (id) =>
+                              widget.api.decideDestination(id, approve: false),
+                        ),
+                  child: const Text('Decline destination change'),
+                ),
+              ],
+            ),
+        ],
+      );
+    },
+  );
+
   String _pkr(int paisa) => 'PKR ${(paisa / 100).toStringAsFixed(2)}';
 
-  Widget _waitingDetails(Future<_WaitingResult> future, String rideStatus) =>
+  Widget _waitingDetails(Future<_ChargeResult> future, String rideStatus) =>
       FutureBuilder(
         future: future,
         builder: (context, snapshot) {
@@ -263,6 +402,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                   title: const Text('Status'),
                   subtitle: Text(status.replaceAll('_', ' ')),
                 ),
+                if (details.destination case final destination?)
+                  _destinationDetails(destination, status),
                 if (details.waiting case final waiting?)
                   _waitingDetails(waiting, status),
                 if (widget.driver && status == 'accepted')

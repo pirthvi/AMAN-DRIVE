@@ -8,17 +8,47 @@ class _WaitingApi extends RideApi {
   int? minutes;
   bool? approved;
 
+  bool offerDestination = false;
+  bool? destinationApproved;
+
+  @override
+  Future<Map<String, dynamic>> destinationChange(int id) async => {
+    'original_fare_paisa': 200000,
+    'fare_paisa': destinationApproved == true ? 250000 : 200000,
+    'can_request': !offerDestination,
+    'request': offerDestination
+        ? {
+            'proposed_dropoff': 'New destination',
+            'fare_paisa': 250000,
+            'status': switch (destinationApproved) {
+              true => 'approved',
+              false => 'declined',
+              null => 'pending',
+            },
+          }
+        : null,
+  };
+
+  @override
+  Future<void> decideDestination(int id, {required bool approve}) async {
+    destinationApproved = approve;
+  }
+
   @override
   Future<Map<String, dynamic>> getRide(int id) async => {
     'pickup': 'Pickup address',
-    'dropoff': 'Destination address',
+    'dropoff': destinationApproved == true
+        ? 'New destination'
+        : 'Destination address',
     'status': 'in_progress',
   };
 
   @override
   Future<Map<String, dynamic>> waitingCharge(int id) async => {
-    'fare_paisa': 200000,
-    'total_paisa': approved == true ? 215000 : 200000,
+    'fare_paisa': destinationApproved == true ? 250000 : 200000,
+    'total_paisa':
+        (destinationApproved == true ? 250000 : 200000) +
+        (approved == true ? 15000 : 0),
     'can_request': minutes == null,
     'request': minutes == null
         ? null
@@ -45,6 +75,39 @@ class _WaitingApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Customer reviews and approves the revised destination fare', (
+    tester,
+  ) async {
+    final api = _WaitingApi()..offerDestination = true;
+    Future<void> open(bool driver) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RideDetailScreen(
+            key: ValueKey(driver),
+            api: api,
+            rideId: 9,
+            driver: driver,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open(true);
+    final approve = find.text('Approve destination · PKR 2500.00');
+    expect(approve, findsNothing);
+    await open(false);
+    expect(find.text('Destination address'), findsOneWidget);
+    expect(find.text('New destination · New destination'), findsOneWidget);
+    await tester.ensureVisible(approve);
+    await tester.tap(approve);
+    await tester.pumpAndSettle();
+    expect(api.destinationApproved, isTrue);
+    expect(find.text('New destination'), findsOneWidget);
+    expect(find.text('PKR 2500.00'), findsNWidgets(2));
+    expect(approve, findsNothing);
+  });
+
   for (final decision in [true, false]) {
     testWidgets(
       'Customer can ${decision ? 'approve' : 'decline'} driver waiting charge',
