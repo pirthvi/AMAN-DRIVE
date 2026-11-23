@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
+import 'address_lookup.dart';
+
 typedef PickupPoint = ({double latitude, double longitude});
 
 class PickupLocation extends StatefulWidget {
@@ -8,10 +10,12 @@ class PickupLocation extends StatefulWidget {
     super.key,
     required this.point,
     required this.onChanged,
+    this.onUseAddress,
   });
 
   final PickupPoint? point;
   final ValueChanged<PickupPoint?>? onChanged;
+  final ValueChanged<String>? onUseAddress;
 
   @override
   State<PickupLocation> createState() => _PickupLocationState();
@@ -19,6 +23,35 @@ class PickupLocation extends StatefulWidget {
 
 class _PickupLocationState extends State<PickupLocation> {
   bool _busy = false;
+  bool _lookingUp = false;
+  String? _address;
+
+  @override
+  void didUpdateWidget(covariant PickupLocation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.point == widget.point) return;
+    _address = null;
+    final point = widget.point;
+    _lookingUp = point != null && AddressLookup.available;
+    if (point != null && _lookingUp) _resolveAddress(point);
+  }
+
+  Future<void> _resolveAddress(PickupPoint point) async {
+    String? address;
+    try {
+      address = await AddressLookup.pickupAddress(
+        point.latitude,
+        point.longitude,
+      );
+    } catch (_) {
+      // Manual pickup entry remains available when the device has no result.
+    }
+    if (!mounted || widget.point != point) return;
+    setState(() {
+      _lookingUp = false;
+      _address = address;
+    });
+  }
 
   Future<void> _locate() async {
     setState(() => _busy = true);
@@ -150,6 +183,21 @@ class _PickupLocationState extends State<PickupLocation> {
         ),
         if (point != null) ...[
           Text('GPS pickup · ${_coordinates(point)}'),
+          if (_lookingUp)
+            const Text('Finding pickup address…')
+          else if (_address case final address?)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(address),
+              trailing: TextButton(
+                onPressed: widget.onUseAddress == null
+                    ? null
+                    : () => widget.onUseAddress!(address),
+                child: const Text('Use address'),
+              ),
+            )
+          else if (AddressLookup.available)
+            const Text('Address unavailable. Enter it above.'),
           Wrap(
             children: [
               TextButton(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'account_menu.dart';
+import 'address_lookup.dart';
 import 'admin_applications_screen.dart';
 import 'booking_choices.dart';
 import 'pickup_location.dart';
@@ -112,6 +113,60 @@ class _RideScreenState extends State<RideScreen> {
     );
   }
 
+  Future<void> _findDestination() async {
+    final query = _dropoff.text.trim();
+    if (query.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a destination or city first.')),
+      );
+      return;
+    }
+
+    final results = AddressLookup.destinations(query);
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Choose destination'),
+        content: SizedBox(
+          width: 360,
+          child: FutureBuilder<List<String>>(
+            future: results,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const LinearProgressIndicator();
+              }
+              final addresses = snapshot.data;
+              if (addresses == null || addresses.isEmpty) {
+                return const Text(
+                  'No address found. You can keep the address you entered.',
+                );
+              }
+              return SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final address in addresses)
+                      ListTile(
+                        title: Text(address),
+                        onTap: () => Navigator.pop(context, address),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Keep typed address'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && selected != null) _dropoff.text = selected;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -202,12 +257,24 @@ class _RideScreenState extends State<RideScreen> {
                           ? 'Drop-off'
                           : 'Destination address and city',
                     ),
+                    if (AddressLookup.available)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _saving ? null : _findDestination,
+                          icon: const Icon(Icons.search),
+                          label: const Text('Find destination address'),
+                        ),
+                      ),
                     PickupLocation(
                       key: ValueKey(_pickupRevision),
                       point: _pickupPoint,
                       onChanged: _saving
                           ? null
                           : (point) => setState(() => _pickupPoint = point),
+                      onUseAddress: _saving
+                          ? null
+                          : (address) => _pickup.text = address,
                     ),
                     FilledButton(
                       onPressed: _saving ? null : _request,
