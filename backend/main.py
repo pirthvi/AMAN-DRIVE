@@ -1,3 +1,7 @@
+from pathlib import Path
+
+from fastapi.responses import FileResponse
+
 from auth import connect_db, router as auth_router
 
 import psycopg
@@ -34,6 +38,14 @@ def health():
 from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(CORSMiddleware, allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev'], allow_methods=['POST', 'GET', 'PUT'], allow_headers=['Content-Type', 'Authorization'])
+
+
+@app.get("/account-deletion", include_in_schema=False)
+def account_deletion_page():
+    return FileResponse(
+        Path(__file__).with_name("account_deletion.html"),
+        media_type="text/html",
+    )
 
 
 # Optional local web preview on the API origin.

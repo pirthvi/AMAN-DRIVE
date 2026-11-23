@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Request account deletion | AMAN DRIVE</title>
+  <style>
+    :root { color-scheme: light; font: 16px system-ui, sans-serif; color: #14362b; background: #f4f8f6; }
+    main { max-width: 28rem; margin: 8vh auto; padding: 1.5rem; }
+    form { display: grid; gap: .65rem; }
+    form[hidden] { display: none; }
+    form + form { margin-top: 1.5rem; }
+    input, button { font: inherit; padding: .7rem; border: 1px solid #58726a; border-radius: .4rem; }
+    button { background: #075e45; color: white; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    #status { min-height: 3em; }
+  </style>
+</head>
+<body>
+  <main>
+    <p>AMAN DRIVE</p>
+    <h1>Request account deletion</h1>
+    <p>Verify the phone number on your account to submit a request for review. The request covers both Customer and Driver roles linked to that number.</p>
+    <form id="phone-form">
+      <label for="phone">Mobile number</label>
+      <input id="phone" type="tel" autocomplete="tel" placeholder="+923001234567" required>
+      <button>Send verification code</button>
+    </form>
+    <form id="code-form" hidden>
+      <label for="code">Six-digit verification code</label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      <button>Submit deletion request</button>
+    </form>
+    <p id="status" role="status"></p>
+    <noscript>Enable JavaScript to use this form.</noscript>
+  </main>
+  <script>
+    const phoneForm = document.querySelector('#phone-form');
+    const codeForm = document.querySelector('#code-form');
+    const phoneField = document.querySelector('#phone');
+    const codeField = document.querySelector('#code');
+    const status = document.querySelector('#status');
+    const buttons = [...document.querySelectorAll('button')];
+    let requestedNumber = '';
+    function showCode(visible) {
+      codeForm.hidden = !visible;
+      codeField.value = '';
+    }
+    async function post(path, body, onSuccess, failure) {
+      buttons.forEach(button => { button.disabled = true; });
+      status.textContent = 'Please wait…';
+      try {
+        const response = await fetch('auth/account-deletion/' + path, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(body),
+        });
+        if (!response.ok) throw new Error();
+        onSuccess();
+      } catch {
+        status.textContent = failure;
+      } finally {
+        buttons.forEach(button => { button.disabled = false; });
+      }
+    }
+    phoneField.addEventListener('input', () => {
+      requestedNumber = '';
+      showCode(false);
+    });
+    phoneForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const phone = phoneField.value.trim().replace(/[\s()-]/g, '')
+        .replace(/^03/, '+923').replace(/^923/, '+923');
+      if (!/^\+923[0-9]{9}$/.test(phone)) {
+        status.textContent = 'Enter a Pakistani mobile number, for example +923001234567.';
+        return;
+      }
+      phoneField.readOnly = true;
+      post('request-code', {phone}, () => {
+        requestedNumber = phone;
+        showCode(true);
+        codeField.focus();
+        status.textContent = 'If this number has an account and can receive a new code, a verification SMS will be sent.';
+      }, 'Could not request a code. Please try again.').finally(() => {
+        phoneField.readOnly = false;
+      });
+    });
+    codeForm.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!requestedNumber) return;
+      post('submit', {phone: requestedNumber, code: codeField.value}, () => {
+        phoneForm.hidden = true;
+        showCode(false);
+        status.textContent = 'Your account deletion request is pending review.';
+      }, 'Could not confirm the code or save the request. Check the code or request a new one.');
+    });
+  </script>
+</body>
+</html>

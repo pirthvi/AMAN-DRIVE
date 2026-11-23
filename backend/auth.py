@@ -42,8 +42,10 @@ def require_auth_mode():
     return mode
 
 
-def code_digest(phone, code, mode):
+def code_digest(phone, code, mode, *, deletion=False):
     purpose = "otp" if mode == "development" else "otp:spext"
+    if deletion:
+        purpose += ":deletion"
     return hmac.new(
         os.environ["AUTH_SECRET"].encode(),
         f"{purpose}:{phone}:{code}".encode(),
@@ -78,6 +80,16 @@ class PhoneRequest(BaseModel):
 
 @router.post("/request-otp")
 def request_otp(body: PhoneRequest):
+    return _request_otp(body)
+
+
+@router.post("/account-deletion/request-code")
+def request_deletion_code(body: PhoneRequest):
+    _request_otp(body, deletion=True)
+    return {"status": "accepted"}
+
+
+def _request_otp(body, *, deletion=False):
     mode = require_auth_mode()
     if mode == "development" and body.phone != os.getenv("DEV_TEST_PHONE"):
         raise HTTPException(
@@ -92,6 +104,10 @@ def request_otp(body: PhoneRequest):
 
     code = f"{secrets.randbelow(1000000):06d}"
     with connect_db() as conn:
+        if deletion and not conn.execute(
+            "SELECT 1 FROM users WHERE phone = %s", (body.phone,),
+        ).fetchone():
+            return
         row = conn.execute(
             """
             INSERT INTO otp_challenges
@@ -112,10 +128,12 @@ def request_otp(body: PhoneRequest):
                    OR otp_challenges.expires_at <= NOW())
             RETURNING phone
             """,
-            (body.phone, code_digest(body.phone, code, mode)),
+            (body.phone, code_digest(body.phone, code, mode, deletion=deletion)),
         ).fetchone()
 
         if row is None:
+            if deletion:
+                return
             raise HTTPException(
                 429,
                 "Please wait before requesting another code",
@@ -139,8 +157,11 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 
-class VerifyRequest(PhoneRequest):
+class VerifyCodeRequest(PhoneRequest):
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class VerifyRequest(VerifyCodeRequest):
     role: Literal["customer", "driver"]
 
 
@@ -151,6 +172,15 @@ def token_digest(token):
 
 @router.post("/verify-otp")
 def verify_otp(body: VerifyRequest):
+    return _verify_otp(body)
+
+
+@router.post("/account-deletion/submit")
+def submit_web_deletion(body: VerifyCodeRequest):
+    return _verify_otp(body, deletion=True)
+
+
+def _verify_otp(body, *, deletion=False):
     mode = require_auth_mode()
     if mode == "development" and body.phone != os.getenv("DEV_TEST_PHONE"):
         raise HTTPException(403, "Use the configured development test number")
@@ -173,7 +203,7 @@ def verify_otp(body: VerifyRequest):
             and challenge[3] is None
         ):
             if not hmac.compare_digest(
-                challenge[0], code_digest(body.phone, body.code, mode)
+                challenge[0], code_digest(body.phone, body.code, mode, deletion=deletion)
             ):
                 conn.execute(
                     """
@@ -191,49 +221,57 @@ def verify_otp(body: VerifyRequest):
                     """,
                     (body.phone,),
                 )
-                user_id = conn.execute(
-                    """
-                    INSERT INTO users (phone, phone_verified_at)
-                    VALUES (%s, NOW())
-                    ON CONFLICT (phone) DO UPDATE
-                    SET phone_verified_at = NOW()
-                    RETURNING id
-                    """,
-                    (body.phone,),
-                ).fetchone()[0]
-                conn.execute(
-                    """
-                    INSERT INTO user_roles (user_id, role)
-                    VALUES (%s, %s) ON CONFLICT DO NOTHING
-                    """,
-                    (user_id, body.role),
-                )
-                if body.role == "driver":
+                if deletion:
+                    account = conn.execute(
+                        "SELECT id FROM users WHERE phone = %s FOR KEY SHARE",
+                        (body.phone,),
+                    ).fetchone()
+                    if account is not None:
+                        result = _record_deletion_request(conn, account[0])
+                else:
+                    user_id = conn.execute(
+                        """
+                        INSERT INTO users (phone, phone_verified_at)
+                        VALUES (%s, NOW())
+                        ON CONFLICT (phone) DO UPDATE
+                        SET phone_verified_at = NOW()
+                        RETURNING id
+                        """,
+                        (body.phone,),
+                    ).fetchone()[0]
                     conn.execute(
                         """
-                        INSERT INTO driver_profiles (user_id)
-                        VALUES (%s) ON CONFLICT DO NOTHING
+                        INSERT INTO user_roles (user_id, role)
+                        VALUES (%s, %s) ON CONFLICT DO NOTHING
                         """,
-                        (user_id,),
+                        (user_id, body.role),
                     )
-                token = secrets.token_urlsafe(32)
-                conn.execute(
-                    """
-                    INSERT INTO auth_sessions
-                      (token_hash, user_id, expires_at)
-                    VALUES (%s, %s, NOW() + INTERVAL '24 hours')
-                    """,
-                    (token_digest(token), user_id),
-                )
-                result = {
-                    "mode": mode,
-                    "access_token": token,
-                    "token_type": "bearer",
-                    "expires_in": 86400,
-                    "user_id": user_id,
-                    "selected_role": body.role,
-                    "can_review_drivers": can_review_drivers(user_id),
-                }
+                    if body.role == "driver":
+                        conn.execute(
+                            """
+                            INSERT INTO driver_profiles (user_id)
+                            VALUES (%s) ON CONFLICT DO NOTHING
+                            """,
+                            (user_id,),
+                        )
+                    token = secrets.token_urlsafe(32)
+                    conn.execute(
+                        """
+                        INSERT INTO auth_sessions
+                          (token_hash, user_id, expires_at)
+                        VALUES (%s, %s, NOW() + INTERVAL '24 hours')
+                        """,
+                        (token_digest(token), user_id),
+                    )
+                    result = {
+                        "mode": mode,
+                        "access_token": token,
+                        "token_type": "bearer",
+                        "expires_in": 86400,
+                        "user_id": user_id,
+                        "selected_role": body.role,
+                        "can_review_drivers": can_review_drivers(user_id),
+                    }
 
     if result is None:
         raise HTTPException(400, "Invalid, expired, or already used code")
@@ -289,20 +327,23 @@ def current_user(
 
 @router.post("/account-deletion-request")
 def request_account_deletion(user=Depends(current_user)):
-    user_id = user["user_id"]
     with connect_db() as conn:
-        conn.execute(
-            """
-            INSERT INTO account_deletion_requests (user_id)
-            VALUES (%s)
-            ON CONFLICT (user_id) DO NOTHING
-            """,
-            (user_id,),
-        )
-        requested_at, = conn.execute(
-            "SELECT requested_at FROM account_deletion_requests WHERE user_id = %s",
-            (user_id,),
-        ).fetchone()
+        return _record_deletion_request(conn, user["user_id"])
+
+
+def _record_deletion_request(conn, user_id):
+    conn.execute(
+        """
+        INSERT INTO account_deletion_requests (user_id)
+        VALUES (%s)
+        ON CONFLICT (user_id) DO NOTHING
+        """,
+        (user_id,),
+    )
+    requested_at, = conn.execute(
+        "SELECT requested_at FROM account_deletion_requests WHERE user_id = %s",
+        (user_id,),
+    ).fetchone()
     return {"status": "pending", "requested_at": requested_at}
 
 
