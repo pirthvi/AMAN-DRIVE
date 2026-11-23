@@ -107,7 +107,11 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
     await _submit(() => widget.api.rejectFare(widget.rideId, offerId));
   }
 
-  Future<void> _assent(int offerId, int? commissionBps) async {
+  Future<void> _assent(
+    int offerId,
+    int? commissionBps, {
+    int? quotePaisa,
+  }) async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw Exception('Turn on GPS to agree to this fare.');
     }
@@ -132,7 +136,109 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
       position.latitude,
       position.longitude,
       expectedCommissionBps: commissionBps,
+      quotePaisa: quotePaisa,
     );
+  }
+
+  Future<void> _chooseDriver(int quoteId, String fare) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Choose driver offering $fare?'),
+        content: const Text(
+          'You can lock this fare or send a counteroffer to this driver.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Choose driver'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _submit(() => widget.api.selectDriverQuote(widget.rideId, quoteId));
+  }
+
+  List<Widget> _quoteActions(Map<String, dynamic> data, int openingId) {
+    final quotes = (data['quotes'] as List).cast<Map<String, dynamic>>();
+    if (!widget.driver) {
+      return [
+        Text('Driver offers (${quotes.length}/5)'),
+        if (quotes.isEmpty)
+          const Text('Waiting for drivers. Refresh to check for offers.'),
+        for (final (index, quote) in quotes.indexed)
+          ListTile(
+            title: Text(
+              'Driver ${index + 1} · ${_rupees(quote['amount_paisa'] as int)}',
+            ),
+            trailing: TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => _chooseDriver(
+                      quote['id'] as int,
+                      _rupees(quote['amount_paisa'] as int),
+                    ),
+              child: const Text('Choose'),
+            ),
+          ),
+      ];
+    }
+    if (quotes.isNotEmpty) {
+      return [
+        Text('Quote sent · ${_rupees(quotes.single['amount_paisa'] as int)}'),
+        const Text('Waiting for the customer to choose a driver.'),
+      ];
+    }
+
+    final commission = data['commission_bps'] as int?;
+    return [
+      FilledButton(
+        onPressed: _busy
+            ? null
+            : () => _submit(() => _assent(openingId, commission)),
+        child: const Text('Offer customer’s fare'),
+      ),
+      TextField(
+        controller: _offer,
+        enabled: !_busy,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: const InputDecoration(labelText: 'Your fare (PKR)'),
+      ),
+      if (commission != null)
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _offer,
+          builder: (context, value, _) {
+            final amount = value.text.trim().isEmpty
+                ? (data['offers'] as List).first['amount_paisa'] as int
+                : parseFarePaisa(value.text);
+            if (amount == null) return const SizedBox.shrink();
+            final deduction = (amount * commission + 5000) ~/ 10000;
+            return Text('After commission · ${_rupees(amount - deduction)}');
+          },
+        ),
+      OutlinedButton(
+        onPressed: _busy
+            ? null
+            : () => _submit(() async {
+                final amount = parseFarePaisa(_offer.text);
+                if (amount == null) {
+                  throw Exception('Enter a valid amount in rupees.');
+                }
+                await _assent(openingId, commission, quotePaisa: amount);
+              }),
+        child: const Text('Send your fare'),
+      ),
+      if (data['can_skip'] == true)
+        OutlinedButton(
+          onPressed: _busy ? null : () => _skip(openingId),
+          child: const Text('Skip offer'),
+        ),
+    ];
   }
 
   @override
@@ -197,6 +303,8 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
                 )
               else if (expired)
                 const Text('This fare negotiation has expired.')
+              else if (result['collecting_quotes'] == true)
+                ..._quoteActions(result, id)
               else ...[
                 if (latest['driver_after_commission_paisa']
                     case final int takeHome)

@@ -34,6 +34,7 @@ class RideRequest(BaseModel):
     pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
     pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
     destination_point: RoutePoint | None = None
+    multi_offer: bool = False
     offer_paisa: int | None = Field(default=None, strict=True, gt=0, le=2147483647)
 
 
@@ -47,6 +48,7 @@ class OfferSelection(BaseModel):
 
 
 class DriverAssent(OfferSelection):
+    quote_paisa: int | None = Field(default=None, strict=True, gt=0, le=2147483647)
     expected_commission_bps: int | None = Field(default=None, strict=True, ge=0, le=9999)
     driver_location: RoutePoint
 
@@ -209,6 +211,11 @@ def create_ride(body: RideRequest, user=Depends(current_user)):
     if body.offer_paisa is not None and body.booking_mode is None:
         raise HTTPException(422, "Choose the booking mode and vehicle for a fare offer")
 
+    if body.multi_offer and (
+        body.offer_paisa is None or body.pickup_latitude is None or body.destination_point is None
+    ):
+        raise HTTPException(422, "Driver quotes require an opening fare and both route points")
+
     try:
         with connect_db() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -237,14 +244,14 @@ def create_ride(body: RideRequest, user=Depends(current_user)):
                     cur.execute(
                         """
                         INSERT INTO ride_negotiations (
-                            ride_id, expires_at, destination_latitude, destination_longitude
+                            ride_id, expires_at, destination_latitude, destination_longitude, multi_offer
                         )
-                        VALUES (%s, clock_timestamp() + INTERVAL '10 minutes', %s, %s)
+                        VALUES (%s, clock_timestamp() + INTERVAL '10 minutes', %s, %s, %s)
                         RETURNING expires_at
                         """,
                         (ride["id"],
                          body.destination_point.latitude if body.destination_point else None,
-                         body.destination_point.longitude if body.destination_point else None),
+                         body.destination_point.longitude if body.destination_point else None, body.multi_offer),
                     )
                     ride["offer_expires_at"] = cur.fetchone()["expires_at"]
                     ride["offer"] = _insert_offer(cur, ride["id"], "customer", body.offer_paisa)
@@ -312,7 +319,7 @@ def _negotiation_participant(cur, ride_id, user, *, lock=False, allow_skipped=Fa
                rides.booking_mode, rides.pickup_latitude, rides.pickup_longitude,
                negotiation.destination_latitude, negotiation.destination_longitude,
                negotiation.driver_user_id, negotiation.expires_at,
-               negotiation.rejected_by, negotiation.rejected_offer_id,
+               negotiation.rejected_by, negotiation.rejected_offer_id, negotiation.multi_offer,
                negotiation.expires_at > clock_timestamp() AS is_open
         FROM ride_negotiations AS negotiation
         JOIN rides ON rides.id = negotiation.ride_id
@@ -385,9 +392,27 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
             # A driver outside the conversation only sees the opening offer.
             if role == "driver" and ride["driver_user_id"] is None:
                 offers = offers[:1]
+            collecting = (
+                ride["multi_offer"] and ride["driver_user_id"] is None
+                and ride["status"] == "requested" and ride["is_open"]
+            )
+            quotes = []
+            if collecting:
+                cur.execute(
+                    """
+                    SELECT quote.id, quote.amount_paisa
+                    FROM ride_driver_quotes AS quote
+                    WHERE quote.ride_id = %s AND (%s OR quote.driver_user_id = %s)
+                    ORDER BY quote.id
+                    """,
+                    (ride_id, role == "customer", user["user_id"]),
+                )
+                quotes = cur.fetchall()
             return {
                 "expires_at": ride["expires_at"],
                 "offers": offers,
+                "collecting_quotes": collecting,
+                "quotes": quotes,
                 "agreement": agreement,
                 "rejected_by": ride["rejected_by"],
                 "can_skip": (
@@ -419,6 +444,8 @@ def counter_fare_offer(ride_id: int, body: Counteroffer, user=Depends(current_us
             latest = cur.fetchone()
             if latest["id"] != body.previous_offer_id or latest["offered_by"] == role:
                 raise HTTPException(409, "Only the latest offer can be countered")
+            if ride["multi_offer"] and ride["driver_user_id"] is None:
+                raise HTTPException(409, "Submit a driver quote before negotiating")
             if role == "driver" and ride["driver_user_id"] is None:
                 cur.execute(
                     "UPDATE ride_negotiations SET driver_user_id = %s WHERE ride_id = %s",
@@ -553,11 +580,42 @@ def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approv
         if role != "driver":
             raise HTTPException(403, "A driver must assent to the offer")
         offer = _require_current_offer(cur, ride, ride_id, body.offer_id)
+        collecting = ride["multi_offer"] and ride["driver_user_id"] is None
+        if body.quote_paisa is not None:
+            if not collecting:
+                raise HTTPException(409, "Driver quote collection is closed")
+            offer["amount_paisa"] = body.quote_paisa
+        if collecting:
+            cur.execute(
+                "SELECT amount_paisa, commission_bps FROM ride_driver_quotes "
+                "WHERE ride_id = %s AND driver_user_id = %s",
+                (ride_id, user["user_id"]),
+            )
+            existing = cur.fetchone()
+            if existing:
+                if existing["amount_paisa"] != offer["amount_paisa"]:
+                    raise HTTPException(409, "You already sent a quote")
+                return _assent_receipt(offer, existing["commission_bps"])
+            cur.execute("SELECT count(*) AS total FROM ride_driver_quotes WHERE ride_id = %s", (ride_id,))
+            if cur.fetchone()["total"] >= 5:
+                raise HTTPException(409, "This ride already has five driver quotes")
         _require_eligible_driver(cur, user["user_id"], ride["vehicle_type"])
         fare = _check_negotiated_fare(conn, ride, offer, trip, approach)
         commission_bps = fare["commission_bps"]
         if body.expected_commission_bps is not None and body.expected_commission_bps != commission_bps:
             raise HTTPException(409, "Commission changed. Refresh the fare before agreeing.")
+        if collecting:
+            cur.execute(
+                """
+                INSERT INTO ride_driver_quotes
+                    (ride_id, driver_user_id, amount_paisa, trip_meters, trip_seconds,
+                     pickup_meters, pickup_seconds, commission_bps)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (ride_id, user["user_id"], offer["amount_paisa"], *trip, *approach, commission_bps),
+            )
+            return _assent_receipt(offer, commission_bps)
+
         if ride["driver_user_id"] is None:
             cur.execute(
                 "UPDATE ride_negotiations SET driver_user_id = %s WHERE ride_id = %s",
@@ -576,13 +634,61 @@ def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approv
             """,
             (body.offer_id, *trip, *approach, commission_bps),
         )
-        commission = transport_commission(offer["amount_paisa"], commission_bps)
-        return {
-            "offer_id": body.offer_id,
-            "amount_paisa": offer["amount_paisa"],
-            "commission_paisa": commission,
-            "driver_after_commission_paisa": offer["amount_paisa"] - commission,
-        }
+        return _assent_receipt(offer, commission_bps)
+
+
+def _assent_receipt(offer, commission_bps):
+    commission = transport_commission(offer["amount_paisa"], commission_bps)
+    return {
+        "offer_id": offer["id"],
+        "amount_paisa": offer["amount_paisa"],
+        "commission_paisa": commission,
+        "driver_after_commission_paisa": offer["amount_paisa"] - commission,
+    }
+
+
+class QuoteSelection(BaseModel):
+    quote_id: int = Field(strict=True, gt=0, le=9223372036854775807)
+
+
+@router.post("/{ride_id}/offers/select-driver")
+def select_driver_quote(ride_id: int, body: QuoteSelection, user=Depends(current_user)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ride, role = _negotiation_participant(cur, ride_id, user, lock=True)
+        if role != "customer":
+            raise HTTPException(403, "Only the ride customer can choose the driver")
+        if not ride["multi_offer"]:
+            raise HTTPException(409, "This ride does not collect driver quotes")
+        cur.execute(
+            "SELECT * FROM ride_driver_quotes WHERE ride_id = %s AND id = %s",
+            (ride_id, body.quote_id),
+        )
+        quote = cur.fetchone()
+        if quote is None:
+            raise HTTPException(404, "Driver quote not found")
+        if ride["driver_user_id"] is not None:
+            if ride["driver_user_id"] == quote["driver_user_id"]:
+                return {"status": "selected"}
+            raise HTTPException(409, "A driver has already been selected")
+        cur.execute("SELECT clock_timestamp() AS now")
+        if ride["status"] != "requested" or ride["expires_at"] <= cur.fetchone()["now"]:
+            raise HTTPException(409, "Fare negotiation has closed")
+        _require_eligible_driver(cur, quote["driver_user_id"], ride["vehicle_type"])
+        cur.execute(
+            "UPDATE ride_negotiations SET driver_user_id = %s WHERE ride_id = %s",
+            (quote["driver_user_id"], ride_id),
+        )
+        offer = _insert_offer(cur, ride_id, "driver", quote["amount_paisa"])
+        cur.execute(
+            """
+            INSERT INTO ride_driver_assents
+                (offer_id, trip_meters, trip_seconds, pickup_meters, pickup_seconds, commission_bps)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (offer["id"], quote["trip_meters"], quote["trip_seconds"], quote["pickup_meters"],
+             quote["pickup_seconds"], quote["commission_bps"]),
+        )
+        return {"status": "selected"}
 
 
 @router.post("/{ride_id}/offers/lock")

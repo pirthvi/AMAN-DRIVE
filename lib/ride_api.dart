@@ -107,6 +107,8 @@ class RideApi {
         'pickup_latitude': ?pickupLatitude,
         'pickup_longitude': ?pickupLongitude,
         'offer_paisa': ?offerPaisa,
+        if (offerPaisa != null && destination != null && pickupLatitude != null)
+          'multi_offer': true,
         if (destination != null)
           'destination_point': {
             'latitude': destination.latitude,
@@ -132,15 +134,21 @@ class RideApi {
     double latitude,
     double longitude, {
     int? expectedCommissionBps,
+    int? quotePaisa,
   }) async {
     await _send(
       '/rides/$id/offers/driver-assent',
       body: {
         'offer_id': offerId,
         'expected_commission_bps': ?expectedCommissionBps,
+        'quote_paisa': ?quotePaisa,
         'driver_location': {'latitude': latitude, 'longitude': longitude},
       },
     );
+  }
+
+  Future<void> selectDriverQuote(int id, int quoteId) async {
+    await _send('/rides/$id/offers/select-driver', body: {'quote_id': quoteId});
   }
 
   Future<void> skipFare(int id, int offerId) async {

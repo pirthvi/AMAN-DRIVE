@@ -11,6 +11,14 @@ class _RideApi extends RideApi {
   int deletionRequests = 0;
 
   bool driverAssented = false;
+  bool collectsQuotes = false;
+  int? chosenQuote;
+
+  @override
+  Future<void> selectDriverQuote(int id, int quoteId) async {
+    chosenQuote = quoteId;
+  }
+
   bool skipped = false;
 
   @override
@@ -54,6 +62,11 @@ class _RideApi extends RideApi {
     'expires_at': DateTime.now()
         .add(const Duration(minutes: 10))
         .toIso8601String(),
+    'collecting_quotes': collectsQuotes && chosenQuote == null,
+    'quotes': [
+      for (var i = 1; i <= 5; i++)
+        {'id': i, 'amount_paisa': 100000 + i * 10000},
+    ],
     'agreement': null,
     'can_skip': !skipped,
     'can_reject': canRejectOffer && rejectedBy == null,
@@ -119,6 +132,25 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Customer chooses a driver from five separate offers', (
+    tester,
+  ) async {
+    final api = _RideApi()..collectsQuotes = true;
+    await tester.pumpWidget(
+      MaterialApp(home: FareOffersScreen(api: api, rideId: 1, driver: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Driver offers (5/5)'), findsOneWidget);
+    expect(find.text('Choose'), findsNWidgets(5));
+    await tester.tap(find.text('Choose').at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose driver offering PKR 1200.00?'), findsOneWidget);
+    await tester.tap(find.text('Choose driver'));
+    await tester.pumpAndSettle();
+    expect(api.chosenQuote, 2);
+    expect(find.text('Send counteroffer'), findsOneWidget);
+  });
+
   testWidgets('Driver skips an opening offer and returns to available rides', (
     tester,
   ) async {
