@@ -617,7 +617,7 @@ class WaitingRequest(BaseModel):
     minutes: int = Field(strict=True, ge=1, le=1440)
 
 
-class WaitingDecision(BaseModel):
+class ChargeDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["approved", "declined"]
@@ -628,13 +628,19 @@ WAITING_COLUMNS = """
 """
 
 
-def _waiting_ride(cur, ride_id, user, *, lock=False):
+def _ride_charge_context(cur, ride_id, user, *, lock=False):
     statement = """
         SELECT ride.status, ride.customer_user_id, ride.driver_user_id,
-               agreement.amount_paisa AS fare_paisa, rule.waiting_paisa_per_minute
+               ride.dropoff, ride.booking_mode, ride.vehicle_type,
+               ride.pickup_latitude, ride.pickup_longitude,
+               agreement.fare_rule_id, agreement.amount_paisa AS original_fare_paisa,
+               agreement.offer_id, rule.waiting_paisa_per_minute,
+               COALESCE(change.fare_paisa, agreement.amount_paisa) AS fare_paisa
         FROM rides AS ride
         LEFT JOIN ride_fare_agreements AS agreement ON agreement.ride_id = ride.id
         LEFT JOIN fare_rules AS rule ON rule.id = agreement.fare_rule_id
+        LEFT JOIN ride_destination_changes AS change
+            ON change.ride_id = ride.id AND change.status = 'approved'
         WHERE ride.id = %s
           AND ((%s AND ride.customer_user_id = %s) OR (%s AND ride.driver_user_id = %s))
     """
@@ -662,7 +668,7 @@ def _waiting_request(cur, ride_id):
 def get_waiting_charge(ride_id: int, user=Depends(current_user)):
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        ride = _waiting_ride(cur, ride_id, user)
+        ride = _ride_charge_context(cur, ride_id, user)
         request = _waiting_request(cur, ride_id)
         approved = request["amount_paisa"] if request and request["status"] == "approved" else 0
         fare = ride["fare_paisa"]
@@ -683,7 +689,7 @@ def request_waiting_charge(
     ride_id: int, body: WaitingRequest, user=Depends(require_approved_driver),
 ):
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
-        ride = _waiting_ride(cur, ride_id, user, lock=True)
+        ride = _ride_charge_context(cur, ride_id, user, lock=True)
         if ride["driver_user_id"] != user["user_id"]:
             raise HTTPException(403, "Only the assigned driver can request waiting charges")
 
@@ -709,9 +715,9 @@ def request_waiting_charge(
 
 
 @router.post("/{ride_id}/waiting/decision")
-def decide_waiting_charge(ride_id: int, body: WaitingDecision, user=Depends(current_user)):
+def decide_waiting_charge(ride_id: int, body: ChargeDecision, user=Depends(current_user)):
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
-        ride = _waiting_ride(cur, ride_id, user, lock=True)
+        ride = _ride_charge_context(cur, ride_id, user, lock=True)
         if ride["customer_user_id"] != user["user_id"] or "customer" not in user["roles"]:
             raise HTTPException(403, "Only the ride customer can decide waiting charges")
         request = _waiting_request(cur, ride_id)
@@ -729,6 +735,137 @@ def decide_waiting_charge(ride_id: int, body: WaitingDecision, user=Depends(curr
             WHERE ride_id = %s
             RETURNING
             """ + WAITING_COLUMNS,
+            (body.decision, ride_id),
+        )
+        return cur.fetchone()
+
+
+class DestinationChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    dropoff: str = Field(min_length=1, max_length=500)
+    destination: RoutePoint
+
+
+DESTINATION_COLUMNS = """
+    original_dropoff, proposed_dropoff, latitude, longitude,
+    fare_paisa, commission_paisa, status, requested_at, resolved_at
+"""
+
+
+def _destination_change(cur, ride_id):
+    cur.execute(
+        "SELECT " + DESTINATION_COLUMNS + " FROM ride_destination_changes WHERE ride_id = %s",
+        (ride_id,),
+    )
+    return cur.fetchone()
+
+
+def _can_propose_destination(ride, uid):
+    return (
+        ride["driver_user_id"] == uid and ride["customer_user_id"] is not None
+        and ride["status"] == "in_progress" and ride["fare_rule_id"] is not None
+        and ride["pickup_latitude"] is not None and ride["pickup_longitude"] is not None
+    )
+
+
+@router.get("/{ride_id}/destination-change")
+def get_destination_change(ride_id: int, user=Depends(current_user)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        ride = _ride_charge_context(cur, ride_id, user)
+        change = _destination_change(cur, ride_id)
+        return {
+            "request": change,
+            "original_fare_paisa": ride["original_fare_paisa"],
+            "fare_paisa": ride["fare_paisa"],
+            "can_request": change is None and _can_propose_destination(ride, user["user_id"]),
+        }
+
+
+@router.post("/{ride_id}/destination-change")
+def propose_destination_change(
+    ride_id: int, body: DestinationChange, user=Depends(require_approved_driver),
+):
+    destination = body.destination
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ride = _ride_charge_context(cur, ride_id, user)
+        if not _can_propose_destination(ride, user["user_id"]):
+            raise HTTPException(409, "Destination changes are unavailable for this ride")
+        pickup = RoutePoint(latitude=ride["pickup_latitude"], longitude=ride["pickup_longitude"])
+
+    distance, duration = _road_leg(pickup, destination)
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ride = _ride_charge_context(cur, ride_id, user, lock=True)
+        if not _can_propose_destination(ride, user["user_id"]):
+            raise HTTPException(409, "Destination changes are unavailable for this ride")
+        change = _destination_change(cur, ride_id)
+        if change is not None:
+            if (change["proposed_dropoff"], change["latitude"], change["longitude"]) == (
+                body.dropoff, destination.latitude, destination.longitude,
+            ):
+                return change
+            raise HTTPException(409, "A destination change already exists for this ride")
+
+        cur.execute(
+            "SELECT pickup_meters, pickup_seconds FROM ride_driver_assents WHERE offer_id = %s",
+            (ride["offer_id"],),
+        )
+        assent = cur.fetchone()
+        fare = estimate_fare(
+            conn, ride["booking_mode"], ride["vehicle_type"], distance, duration,
+            pickup=(pickup.latitude, pickup.longitude),
+            destination=(destination.latitude, destination.longitude),
+            driver_pickup=(assent["pickup_meters"], assent["pickup_seconds"]) if assent else None,
+            locked_rule_id=ride["fare_rule_id"],
+        )
+        if fare is None:
+            raise HTTPException(409, "A fare could not be calculated for the new destination")
+        amount = max(ride["original_fare_paisa"], fare["amount_paisa"])
+        if amount > 2147483647:
+            raise HTTPException(409, "The revised fare is above the supported limit")
+
+        cur.execute(
+            """
+            INSERT INTO ride_destination_changes
+                (ride_id, original_dropoff, proposed_dropoff, latitude, longitude,
+                 fare_paisa, commission_paisa, return_rule_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING
+            """ + DESTINATION_COLUMNS,
+            (ride_id, ride["dropoff"], body.dropoff, destination.latitude, destination.longitude,
+             amount, transport_commission(amount, fare["commission_bps"]), fare.get("return_rule_id")),
+        )
+        return cur.fetchone()
+
+
+@router.post("/{ride_id}/destination-change/decision")
+def decide_destination_change(ride_id: int, body: ChargeDecision, user=Depends(current_user)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("LOCK TABLE rides IN ROW EXCLUSIVE MODE")
+        ride = _ride_charge_context(cur, ride_id, user, lock=True)
+        if ride["customer_user_id"] != user["user_id"] or "customer" not in user["roles"]:
+            raise HTTPException(403, "Only the ride customer can decide destination changes")
+        change = _destination_change(cur, ride_id)
+        if change is None:
+            raise HTTPException(404, "Destination change not found")
+        if change["status"] == body.decision:
+            return change
+        if ride["status"] != "in_progress" or change["status"] != "pending":
+            raise HTTPException(409, "This destination change is closed")
+
+        if body.decision == "approved":
+            cur.execute(
+                "UPDATE rides SET dropoff = %s WHERE id = %s",
+                (change["proposed_dropoff"], ride_id),
+            )
+        cur.execute(
+            """
+            UPDATE ride_destination_changes
+            SET status = %s, resolved_at = clock_timestamp()
+            WHERE ride_id = %s
+            RETURNING
+            """ + DESTINATION_COLUMNS,
             (body.decision, ride_id),
         )
         return cur.fetchone()
@@ -801,6 +938,14 @@ def advance_ride(ride_id, driver_id, previous, target):
             if target == "completed":
                 cur.execute(
                     """
+                    UPDATE ride_destination_changes
+                    SET status = 'expired', resolved_at = clock_timestamp()
+                    WHERE ride_id = %s AND status = 'pending'
+                    """,
+                    (ride_id,),
+                )
+                cur.execute(
+                    """
                     UPDATE ride_waiting_requests
                     SET status = 'expired', resolved_at = clock_timestamp()
                     WHERE ride_id = %s AND status = 'pending'
@@ -811,9 +956,13 @@ def advance_ride(ride_id, driver_id, previous, target):
                     """
                     INSERT INTO driver_commission_ledger
                         (ride_id, driver_user_id, transportation_fare_paisa, commission_paisa)
-                    SELECT ride_id, %s, amount_paisa, commission_paisa
-                    FROM ride_fare_agreements
-                    WHERE ride_id = %s
+                    SELECT agreement.ride_id, %s,
+                           COALESCE(change.fare_paisa, agreement.amount_paisa),
+                           COALESCE(change.commission_paisa, agreement.commission_paisa)
+                    FROM ride_fare_agreements AS agreement
+                    LEFT JOIN ride_destination_changes AS change
+                        ON change.ride_id = agreement.ride_id AND change.status = 'approved'
+                    WHERE agreement.ride_id = %s
                     """,
                     (driver_id, ride_id),
                 )

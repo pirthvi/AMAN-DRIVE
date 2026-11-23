@@ -48,7 +48,7 @@ def _intercity_return_rule(conn, vehicle_type, pickup, destination):
 
 def estimate_fare(
     conn, booking_mode, vehicle_type, distance_meters, duration_seconds,
-    *, pickup=None, destination=None, driver_pickup=None,
+    *, pickup=None, destination=None, driver_pickup=None, locked_rule_id=None,
 ):
     if duration_seconds is None:
         return None
@@ -65,12 +65,13 @@ def estimate_fare(
             FROM fare_rules
             WHERE booking_mode = %s AND vehicle_type = %s
               AND effective_from <= NOW()
+              AND (%s::bigint IS NULL OR id = %s)
             ORDER BY effective_from DESC
             LIMIT 1
         ) AS rule
         JOIN driver_cost_rules AS cost ON cost.fare_rule_id = rule.id
         """,
-        (booking_mode, vehicle_type),
+        (booking_mode, vehicle_type, locked_rule_id, locked_rule_id),
     ).fetchone()
     if rule is None:
         return None
