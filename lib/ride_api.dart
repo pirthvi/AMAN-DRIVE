@@ -100,7 +100,7 @@ class RideApi {
     await _send('/rides', body: {'pickup': pickup, 'dropoff': dropoff});
   }
 
-  Future<void> bookRide({
+  Future<({int id, bool negotiated})> bookRide({
     required String pickup,
     required String dropoff,
     required String mode,
@@ -110,7 +110,7 @@ class RideApi {
     int? offerPaisa,
     ({double latitude, double longitude})? destination,
   }) async {
-    await _send(
+    final ride = await _send(
       '/rides',
       body: {
         'pickup': pickup,
@@ -128,7 +128,8 @@ class RideApi {
             'longitude': destination.longitude,
           },
       },
-    );
+    ) as Map<String, dynamic>;
+    return (id: ride['id'] as int, negotiated: ride['offer'] != null);
   }
 
   Future<Map<String, dynamic>> fareOffers(int id) async =>

@@ -30,6 +30,7 @@ class _RideApi extends RideApi {
   }
 
   bool driverAssented = false;
+  bool createsNegotiatedBooking = false;
   bool collectsQuotes = false;
   int availableQuotes = 5;
   int offerReads = 0;
@@ -148,7 +149,7 @@ class _RideApi extends RideApi {
   }
 
   @override
-  Future<void> bookRide({
+  Future<({int id, bool negotiated})> bookRide({
     required String pickup,
     required String dropoff,
     required String mode,
@@ -159,7 +160,12 @@ class _RideApi extends RideApi {
     ({double latitude, double longitude})? destination,
   }) async {
     await request(pickup, dropoff);
-    rides.last.addAll({'booking_mode': mode, 'vehicle_type': vehicle});
+    rides.last.addAll({
+      'booking_mode': mode,
+      'vehicle_type': vehicle,
+      'negotiated': createsNegotiatedBooking,
+    });
+    return (id: rides.last['id'] as int, negotiated: createsNegotiatedBooking);
   }
 
   @override
@@ -463,44 +469,57 @@ void main() {
     );
   }
 
-  testWidgets('Customer can request a ride and see it in My rides', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(800, 1000);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    final api = _RideApi();
-    await tester.pumpWidget(
-      MaterialApp(home: RideScreen(api: api, driver: false)),
+  for (final negotiated in [false, true]) {
+    testWidgets(
+      negotiated
+          ? 'Negotiated booking opens Fare offers'
+          : 'Customer can request a ride and see it in My rides',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(800, 1000);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final api = _RideApi()..createsNegotiatedBooking = negotiated;
+        await tester.pumpWidget(
+          MaterialApp(home: RideScreen(api: api, driver: false)),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('Request ride'));
+        await tester.tap(find.text('Request ride'));
+        await tester.pumpAndSettle();
+        expect(find.text('Enter Pickup.'), findsOneWidget);
+        expect(api.rides, isEmpty);
+
+        await tester.ensureVisible(find.text('City to City'));
+        await tester.tap(find.text('City to City'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('AC Car'));
+        await tester.tap(find.widgetWithText(ChoiceChip, 'AC Car'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byType(TextFormField).at(0));
+        await tester.enterText(find.byType(TextFormField).at(0), ' Station ');
+        await tester.ensureVisible(find.byType(TextFormField).at(1));
+        await tester.enterText(find.byType(TextFormField).at(1), ' Airport ');
+        await tester.ensureVisible(find.text('Request ride'));
+        await tester.tap(find.text('Request ride'));
+        await tester.pumpAndSettle();
+        expect(api.rides.single['booking_mode'], 'city_to_city');
+        expect(api.rides.single['vehicle_type'], 'ac_car');
+
+        if (negotiated) {
+          expect(find.text('Fare offers'), findsOneWidget);
+          expect(api.offerReads, 1);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        } else {
+          expect(api.offerReads, 0);
+        }
+        expect(find.text('Station → Airport'), findsOneWidget);
+        expect(find.text('City to City · AC Car · requested'), findsOneWidget);
+      },
     );
-    await tester.pumpAndSettle();
-
-    await tester.ensureVisible(find.text('Request ride'));
-    await tester.tap(find.text('Request ride'));
-    await tester.pumpAndSettle();
-    expect(find.text('Enter Pickup.'), findsOneWidget);
-    expect(api.rides, isEmpty);
-
-    await tester.ensureVisible(find.text('City to City'));
-    await tester.tap(find.text('City to City'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('AC Car'));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'AC Car'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byType(TextFormField).at(0));
-    await tester.enterText(find.byType(TextFormField).at(0), ' Station ');
-    await tester.ensureVisible(find.byType(TextFormField).at(1));
-    await tester.enterText(find.byType(TextFormField).at(1), ' Airport ');
-    await tester.ensureVisible(find.text('Request ride'));
-    await tester.tap(find.text('Request ride'));
-    await tester.pumpAndSettle();
-    expect(api.rides.single['booking_mode'], 'city_to_city');
-    expect(api.rides.single['vehicle_type'], 'ac_car');
-
-    expect(find.text('Station → Airport'), findsOneWidget);
-    expect(find.text('City to City · AC Car · requested'), findsOneWidget);
-  });
+  }
 
   testWidgets(
     'An accepted ride moves to My assigned rides and survives reopening',

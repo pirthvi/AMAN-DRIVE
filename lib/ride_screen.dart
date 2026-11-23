@@ -147,15 +147,16 @@ class _RideScreenState extends State<RideScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _request() {
+  Future<void> _request() async {
     if (!_form.currentState!.validate()) return;
     final vehicle = _vehicle;
     if (vehicle == null) {
       setState(() => _showVehicleError = true);
       return;
     }
-    _save(() async {
-      await widget.api.bookRide(
+    int? fareRideId;
+    await _save(() async {
+      final ride = await widget.api.bookRide(
         pickup: _pickup.text.trim(),
         dropoff: _dropoff.text.trim(),
         mode: _mode,
@@ -169,6 +170,7 @@ class _RideScreenState extends State<RideScreen> {
             ? _suggestedFare
             : parseFarePaisa(_fareOffer.text),
       );
+      if (ride.negotiated) fareRideId = ride.id;
       if (mounted) {
         _pickup.clear();
         _dropoff.clear();
@@ -176,6 +178,8 @@ class _RideScreenState extends State<RideScreen> {
         _pickupRevision++;
       }
     }, 'Ride requested.');
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (fareRideId case final id?) await _openOffers(id);
   }
 
   Widget _locationField(TextEditingController controller, String label) {
