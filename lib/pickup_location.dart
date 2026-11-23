@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 
 import 'address_lookup.dart';
+import 'pickup_map.dart';
 
 typedef PickupPoint = ({double latitude, double longitude});
 
@@ -112,40 +114,53 @@ class _PickupLocationState extends State<PickupLocation> {
 
           return AlertDialog(
             title: const Text('Adjust pickup point'),
+            scrollable: true,
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  tooltip: 'Move north',
-                  onPressed: () => move(0.0001, 0),
-                  icon: const Icon(Icons.keyboard_arrow_up),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'Move west',
-                      onPressed: () => move(0, -0.0001),
-                      icon: const Icon(Icons.keyboard_arrow_left),
-                    ),
-                    CircleAvatar(
-                      backgroundColor: Theme.of(context)
-                          .colorScheme
-                          .secondaryContainer,
-                      child: const Icon(Icons.location_on),
-                    ),
-                    IconButton(
-                      tooltip: 'Move east',
-                      onPressed: () => move(0, 0.0001),
-                      icon: const Icon(Icons.keyboard_arrow_right),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  tooltip: 'Move south',
-                  onPressed: () => move(-0.0001, 0),
-                  icon: const Icon(Icons.keyboard_arrow_down),
-                ),
+                if (PickupMap.available)
+                  PickupMap(
+                    center: LatLng(initial.latitude, initial.longitude),
+                    onMoved: (center) => update(() {
+                      point = (
+                        latitude: center.latitude.clamp(-90.0, 90.0),
+                        longitude: ((center.longitude + 180) % 360) - 180,
+                      );
+                    }),
+                  )
+                else ...[
+                  IconButton(
+                    tooltip: 'Move north',
+                    onPressed: () => move(0.0001, 0),
+                    icon: const Icon(Icons.keyboard_arrow_up),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Move west',
+                        onPressed: () => move(0, -0.0001),
+                        icon: const Icon(Icons.keyboard_arrow_left),
+                      ),
+                      CircleAvatar(
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .secondaryContainer,
+                        child: const Icon(Icons.location_on),
+                      ),
+                      IconButton(
+                        tooltip: 'Move east',
+                        onPressed: () => move(0, 0.0001),
+                        icon: const Icon(Icons.keyboard_arrow_right),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    tooltip: 'Move south',
+                    onPressed: () => move(-0.0001, 0),
+                    icon: const Icon(Icons.keyboard_arrow_down),
+                  ),
+                ],
                 Text(_coordinates(point)),
               ],
             ),

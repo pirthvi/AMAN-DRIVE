@@ -60,6 +60,25 @@ class RideApi {
     await _send('/rides/$id/accept', body: const {});
   }
 
+  Future<num> roadDistance({
+    required double pickupLatitude,
+    required double pickupLongitude,
+    required double destinationLatitude,
+    required double destinationLongitude,
+  }) async {
+    final result = await _send(
+      '/rides/route-preview',
+      body: {
+        'pickup': {'latitude': pickupLatitude, 'longitude': pickupLongitude},
+        'destination': {
+          'latitude': destinationLatitude,
+          'longitude': destinationLongitude,
+        },
+      },
+    ) as Map<String, dynamic>;
+    return result['distance_meters'] as num;
+  }
+
   Future<bool> isApprovedDriver() async {
     final account = await _send('/auth/me') as Map<String, dynamic>;
     return account['driver_approval'] == 'approved';

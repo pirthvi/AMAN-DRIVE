@@ -22,3 +22,17 @@ AMAN DRIVE is a ride booking Android application.
 ## Project Status
 
 Initial development setup.
+
+## Optional pickup map and route preview
+
+The app supports a compact pickup map when its build defines both
+`MAP_TILE_URL` (an HTTPS tile template with `{z}`, `{x}` and `{y}`) and
+`MAP_TILE_ATTRIBUTION` (the provider's required attribution). Use a public tile
+template without secrets and confirm the provider permits app traffic. Without
+these settings, the GPS point can still be adjusted using the direction buttons.
+
+Set `ROUTING_BASE_URL` in the backend environment to a trusted OSRM-compatible
+service to enable customer road-distance previews. Use HTTPS outside a private
+network. The routing service receives the selected pickup and destination
+coordinates and must support the `driving` profile. No provider is configured
+by default. This preview does not set a fare or enforce vehicle-specific routing.

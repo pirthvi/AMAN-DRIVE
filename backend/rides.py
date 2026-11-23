@@ -1,4 +1,10 @@
+import json
+import math
+import os
 from typing import Literal
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -22,6 +28,56 @@ class RideRequest(BaseModel):
     ] | None = None
     pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
     pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
+class RoutePoint(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class RoutePreviewRequest(BaseModel):
+    pickup: RoutePoint
+    destination: RoutePoint
+
+
+@router.post("/route-preview")
+def preview_route(body: RoutePreviewRequest, user=Depends(current_user)):
+    if "customer" not in user.get("roles", []):
+        raise HTTPException(403, "Customer account required")
+
+    base_url = os.getenv("ROUTING_BASE_URL", "").strip().rstrip("/")
+    base = urlsplit(base_url)
+    if (base.scheme not in ("https", "http") or not base.hostname
+            or base.username is not None or base.query or base.fragment):
+        raise HTTPException(503, "Road distance is not configured")
+
+    points = ";".join(
+        f"{point.longitude:.6f},{point.latitude:.6f}"
+        for point in (body.pickup, body.destination)
+    )
+    url = f"{base_url}/route/v1/driving/{points}?overview=false&steps=false"
+    try:
+        with urlopen(url, timeout=6) as response:
+            data = json.loads(response.read(65_536))
+    except HTTPError as error:
+        if error.code == 400:
+            raise HTTPException(422, "No road route found") from None
+        raise HTTPException(502, "Road distance service is unavailable") from None
+    except (OSError, ValueError):
+        raise HTTPException(502, "Road distance service is unavailable") from None
+
+    if isinstance(data, dict) and data.get("code") in ("NoRoute", "NoSegment"):
+        raise HTTPException(422, "No road route found")
+    try:
+        if data["code"] != "Ok":
+            raise ValueError
+        distance = data["routes"][0]["distance"]
+        if type(distance) not in (int, float) or not math.isfinite(distance) or distance < 0:
+            raise ValueError
+    except (IndexError, KeyError, OverflowError, TypeError, ValueError):
+        raise HTTPException(502, "Road distance service returned an invalid route") from None
+    return {"distance_meters": distance}
+
 
 @router.get("/mine")
 def list_own_rides(user=Depends(current_user)):

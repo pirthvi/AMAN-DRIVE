@@ -35,6 +35,13 @@ class AddressLookup {
     return addresses.toList();
   }
 
+  static Future<Location?> destinationPoint(String address) async {
+    final matches = await _geocoder
+        .locationFromAddress(address)
+        .timeout(_timeout);
+    return matches.length == 1 ? matches.single : null;
+  }
+
   static String _format(Placemark place) => {
     for (final value in [
       place.street,

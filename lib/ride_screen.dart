@@ -36,12 +36,59 @@ class _RideScreenState extends State<RideScreen> {
   bool _showVehicleError = false;
   PickupPoint? _pickupPoint;
   int _pickupRevision = 0;
+  bool _routing = false;
+  String? _routeMessage;
+  int _routeRevision = 0;
 
   @override
   void initState() {
     super.initState();
+    _dropoff.addListener(_clearRoute);
     _rides = widget.api.list(driver: widget.driver);
     if (widget.driver) _assignedRides = widget.api.listAssigned();
+  }
+
+  void _clearRoute() {
+    setState(() {
+      _routeRevision++;
+      _routeMessage = null;
+    });
+  }
+
+  Future<void> _calculateDistance(PickupPoint pickup) async {
+    final address = _dropoff.text.trim();
+    if (address.isEmpty) {
+      setState(() => _routeMessage = 'Enter the destination address first.');
+      return;
+    }
+    final revision = _routeRevision;
+    setState(() {
+      _routing = true;
+      _routeMessage = null;
+    });
+    String message;
+    try {
+      final destination = await AddressLookup.destinationPoint(address);
+      if (!mounted || revision != _routeRevision) return;
+      if (destination == null) {
+        message = 'Choose a more specific destination address.';
+      } else {
+        final meters = await widget.api.roadDistance(
+          pickupLatitude: pickup.latitude,
+          pickupLongitude: pickup.longitude,
+          destinationLatitude: destination.latitude,
+          destinationLongitude: destination.longitude,
+        );
+        message = 'Road distance: ${(meters / 1000).toStringAsFixed(1)} km';
+      }
+    } catch (_) {
+      message = 'Road distance unavailable. You can still request a ride.';
+    } finally {
+      if (mounted) setState(() => _routing = false);
+    }
+    if (mounted && revision == _routeRevision) {
+      setState(() => _routeMessage = message);
+    }
   }
 
   @override
@@ -271,11 +318,30 @@ class _RideScreenState extends State<RideScreen> {
                       point: _pickupPoint,
                       onChanged: _saving
                           ? null
-                          : (point) => setState(() => _pickupPoint = point),
+                          : (point) {
+                              setState(() => _pickupPoint = point);
+                              _clearRoute();
+                            },
                       onUseAddress: _saving
                           ? null
                           : (address) => _pickup.text = address,
                     ),
+                    if (_pickupPoint case final pickup?
+                        when AddressLookup.available)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _routing || _saving
+                              ? null
+                              : () => _calculateDistance(pickup),
+                          icon: const Icon(Icons.route_outlined),
+                          label: Text(
+                            _routing ? 'Finding route…' : 'Check road distance',
+                          ),
+                        ),
+                      ),
+                    if (_routeMessage case final routeMessage?)
+                      Text(routeMessage),
                     FilledButton(
                       onPressed: _saving ? null : _request,
                       child: const Text('Request ride'),
