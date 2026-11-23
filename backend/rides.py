@@ -74,15 +74,18 @@ def preview_route(body: RoutePreviewRequest, user=Depends(current_user)):
         if data["code"] != "Ok":
             raise ValueError
         distance = data["routes"][0]["distance"]
+        duration = data["routes"][0].get("duration")
         if type(distance) not in (int, float) or not math.isfinite(distance) or distance < 0:
             raise ValueError
     except (IndexError, KeyError, OverflowError, TypeError, ValueError):
         raise HTTPException(502, "Road distance service returned an invalid route") from None
     result = {"distance_meters": distance}
     if body.booking_mode is not None:
+        if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
+            duration = None
         with connect_db() as conn:
             result["fare"] = estimate_fare(
-                conn, body.booking_mode, body.vehicle_type, distance
+                conn, body.booking_mode, body.vehicle_type, distance, duration
             )
     return result
 
