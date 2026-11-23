@@ -97,7 +97,7 @@ class _RideScreenState extends State<RideScreen> {
         final kilometers = (route.distanceMeters / 1000).toStringAsFixed(1);
         final fare = switch (route.amountPaisa) {
           final amount? =>
-            'Estimated fare: PKR ${(amount / 100).toStringAsFixed(2)}',
+            'Suggested fare: PKR ${(amount / 100).toStringAsFixed(2)}',
           null when _vehicle == null => 'Select a vehicle to check the fare.',
           null => 'Fare estimate is not available for this booking.',
         };
@@ -375,6 +375,7 @@ class _RideScreenState extends State<RideScreen> {
                         ),
                         decoration: const InputDecoration(
                           labelText: 'Your offer (PKR, optional)',
+                          helperText: 'You and the driver can agree on a different amount.',
                         ),
                         validator: (value) =>
                             (value ?? '').trim().isNotEmpty &&

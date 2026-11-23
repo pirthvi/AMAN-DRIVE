@@ -22,7 +22,7 @@ class FareRuleUpdate(BaseModel):
     base_paisa: Nonnegative
     per_kilometer_paisa: Nonnegative
     minimum_paisa: Nonnegative
-    commission_bps: Annotated[int, Field(strict=True, ge=0, le=9999)] = DEFAULT_COMMISSION_BPS
+    commission_bps: Annotated[int, Field(strict=True, ge=DEFAULT_COMMISSION_BPS, le=DEFAULT_COMMISSION_BPS)] = DEFAULT_COMMISSION_BPS
     waiting_paisa_per_minute: Nonnegative | None = None
     fuel_liters_per_100_km: Decimal = Field(ge=0, le=100, decimal_places=4)
     fuel_paisa_per_liter: Nonnegative
@@ -45,7 +45,8 @@ def current_rule(conn, mode, vehicle):
         """
         SELECT rule.id, rule.booking_mode, rule.vehicle_type, rule.effective_from,
                rule.base_paisa, rule.per_kilometer_paisa, rule.minimum_paisa,
-               rule.waiting_paisa_per_minute, rule.commission_bps,
+               rule.waiting_paisa_per_minute,
+               %s AS commission_bps,
                cost.fuel_liters_per_100_km, cost.fuel_paisa_per_liter,
                cost.maintenance_paisa_per_km, cost.tyres_paisa_per_km,
                cost.depreciation_paisa_per_km, cost.earnings_paisa_per_hour,
@@ -57,7 +58,7 @@ def current_rule(conn, mode, vehicle):
         ORDER BY rule.effective_from DESC
         LIMIT 1
         """,
-        (mode, vehicle),
+        (DEFAULT_COMMISSION_BPS, mode, vehicle),
     ).fetchone()
 
 
@@ -84,10 +85,6 @@ def create_fare_rule(
         if previous is not None and "waiting_paisa_per_minute" not in body.model_fields_set:
             waiting_rate = previous["waiting_paisa_per_minute"]
 
-        commission_bps = body.commission_bps
-        if previous is not None and "commission_bps" not in body.model_fields_set:
-            commission_bps = previous["commission_bps"]
-
         row = conn.execute(
             """
             INSERT INTO fare_rules
@@ -97,7 +94,7 @@ def create_fare_rule(
             RETURNING id, effective_from
             """,
             (mode, vehicle, body.base_paisa, body.per_kilometer_paisa, body.minimum_paisa,
-             waiting_rate, commission_bps),
+             waiting_rate, DEFAULT_COMMISSION_BPS),
         ).fetchone()
         conn.execute(
             """

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from auth import connect_db, current_user, require_approved_driver
-from fares import BookingMode, VehicleType, estimate_fare, transport_commission
+from fares import BookingMode, DEFAULT_COMMISSION_BPS, VehicleType, estimate_fare, transport_commission
 
 router = APIRouter(prefix="/rides", tags=["rides"])
 
@@ -412,16 +412,7 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                     "offers": [],
                 }
             agreement = _fare_agreement(cur, ride_id)
-            cur.execute(
-                """
-                SELECT commission_bps FROM fare_rules
-                WHERE booking_mode = %s AND vehicle_type = %s AND effective_from <= now()
-                ORDER BY effective_from DESC LIMIT 1
-                """,
-                (ride["booking_mode"], ride["vehicle_type"]),
-            )
-            rate = cur.fetchone()
-            commission_bps = rate["commission_bps"] if rate else None
+            commission_bps = DEFAULT_COMMISSION_BPS
             cur.execute(
                 """
                 SELECT offer.id, offer.offered_by, offer.amount_paisa, offer.created_at,
@@ -434,7 +425,7 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                 (commission_bps, agreement["offer_id"] if agreement else None, ride_id),
             )
             offers = cur.fetchall()
-            if role == "driver" and agreement is None and commission_bps is not None:
+            if role == "driver" and agreement is None:
                 for offer in offers:
                     amount = offer["amount_paisa"]
                     offer["driver_after_commission_paisa"] = amount - transport_commission(amount, commission_bps)
@@ -618,7 +609,7 @@ def _require_eligible_driver(cur, driver_id, vehicle_type):
         raise HTTPException(409, "Driver is no longer eligible for this ride")
 
 
-def _check_negotiated_fare(conn, ride, offer, trip, approach):
+def _estimate_negotiated_fare(conn, ride, trip, approach):
     pickup, destination = _negotiated_route(ride)
     fare = estimate_fare(
         conn, ride["booking_mode"], ride["vehicle_type"], *trip,
@@ -628,8 +619,6 @@ def _check_negotiated_fare(conn, ride, offer, trip, approach):
     )
     if fare is None:
         raise HTTPException(409, "Sustainable fare rules are unavailable")
-    if offer["amount_paisa"] < fare["minimum_sustainable_paisa"]:
-        raise HTTPException(409, "Offer is below the minimum sustainable fare")
     return fare
 
 
@@ -683,7 +672,7 @@ def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approv
             if cur.fetchone()["total"] >= 5:
                 raise HTTPException(409, "This ride already has five driver quotes")
         _require_eligible_driver(cur, user["user_id"], ride["vehicle_type"])
-        fare = _check_negotiated_fare(conn, ride, offer, trip, approach)
+        fare = _estimate_negotiated_fare(conn, ride, trip, approach)
         commission_bps = fare["commission_bps"]
         if body.expected_commission_bps is not None and body.expected_commission_bps != commission_bps:
             raise HTTPException(409, "Commission changed. Refresh the fare before agreeing.")
@@ -802,8 +791,8 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
             if driver_id is None or assent is None:
                 raise HTTPException(409, "Driver assent is required for this offer")
             _require_eligible_driver(cur, driver_id, ride["vehicle_type"])
-            fare = _check_negotiated_fare(
-                conn, ride, offer,
+            fare = _estimate_negotiated_fare(
+                conn, ride,
                 (assent["trip_meters"], assent["trip_seconds"]),
                 (assent["pickup_meters"], assent["pickup_seconds"]),
             )
@@ -813,14 +802,14 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
                 """
                 INSERT INTO ride_fare_agreements
                     (ride_id, offer_id, amount_paisa, minimum_sustainable_paisa,
-                     commission_paisa, fare_rule_id, return_rule_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                     commission_paisa, commission_bps, fare_rule_id, return_rule_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING offer_id, amount_paisa, commission_paisa, locked_at
                 """,
                 (ride_id, body.offer_id, offer["amount_paisa"],
                  fare["minimum_sustainable_paisa"],
                  transport_commission(offer["amount_paisa"], fare["commission_bps"]),
-                 fare["rule_id"], fare.get("return_rule_id")),
+                 fare["commission_bps"], fare["rule_id"], fare.get("return_rule_id")),
             )
             agreement = cur.fetchone()
             cur.execute(
@@ -923,7 +912,7 @@ def _ride_charge_context(cur, ride_id, user, *, lock=False):
                ride.dropoff, ride.booking_mode, ride.vehicle_type,
                ride.pickup_latitude, ride.pickup_longitude,
                agreement.fare_rule_id, agreement.amount_paisa AS original_fare_paisa,
-               agreement.offer_id, rule.waiting_paisa_per_minute,
+               agreement.offer_id, agreement.commission_bps, rule.waiting_paisa_per_minute,
                COALESCE(change.fare_paisa, agreement.amount_paisa) AS fare_paisa
         FROM rides AS ride
         LEFT JOIN ride_fare_agreements AS agreement ON agreement.ride_id = ride.id
@@ -1107,6 +1096,7 @@ def propose_destination_change(
             destination=(destination.latitude, destination.longitude),
             driver_pickup=(assent["pickup_meters"], assent["pickup_seconds"]) if assent else None,
             locked_rule_id=ride["fare_rule_id"],
+            commission_bps=ride["commission_bps"],
         )
         if fare is None:
             raise HTTPException(409, "A fare could not be calculated for the new destination")
