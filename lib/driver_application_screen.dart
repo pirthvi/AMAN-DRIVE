@@ -1,3 +1,4 @@
+import 'account_menu.dart';
 import 'driver_document_api.dart';
 import 'ride_api.dart';
 import 'ride_screen.dart';
@@ -467,7 +468,10 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     return PopScope(
       canPop: !_submitting,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Driver application')),
+        appBar: AppBar(
+          title: const Text('Driver application'),
+          actions: _accountActions(),
+        ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -487,6 +491,14 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     );
   }
 
+  List<Widget> _accountActions() {
+    final token = widget.accessToken;
+    return [
+      if (token != null && token.trim().isNotEmpty)
+        AccountMenu(api: RideApi(token)),
+    ];
+  }
+
   Widget _buildForm({bool rejected = false, String? rejectionReason}) {
     return Scaffold(
       bottomNavigationBar: _submissionMessage == null
@@ -499,7 +511,10 @@ class _DriverFormState extends State<DriverApplicationScreen> {
             ),
 
       backgroundColor: const Color(0xFFF4F7F6),
-      appBar: AppBar(title: const Text('AMAN DRIVE')),
+      appBar: AppBar(
+        title: const Text('AMAN DRIVE'),
+        actions: _accountActions(),
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

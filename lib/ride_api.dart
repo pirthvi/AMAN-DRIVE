@@ -44,6 +44,10 @@ class RideApi {
     return account['driver_approval'] == 'approved';
   }
 
+  Future<void> requestAccountDeletion() async {
+    await _send('/auth/account-deletion-request', body: const {});
+  }
+
   Future<dynamic> _send(String path, {Map<String, String>? body}) async {
     final base = AuthApi.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) throw Exception('Server address missing.');

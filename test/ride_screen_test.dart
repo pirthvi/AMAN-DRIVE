@@ -7,6 +7,12 @@ class _RideApi extends RideApi {
   _RideApi() : super('test-session');
 
   final rides = <Map<String, dynamic>>[];
+  int deletionRequests = 0;
+
+  @override
+  Future<void> requestAccountDeletion() async {
+    deletionRequests++;
+  }
 
   @override
   Future<List<Map<String, dynamic>>> list({required bool driver}) async =>
@@ -33,6 +39,35 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  for (final driver in [false, true]) {
+    testWidgets(
+      '${driver ? 'Driver' : 'Customer'} must confirm an account deletion request',
+      (tester) async {
+        final api = _RideApi();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: RideScreen(api: api, driver: driver),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        for (final action in ['Cancel', 'Submit request']) {
+          await tester.tap(find.byTooltip('Account options'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Request account deletion'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(action));
+          await tester.pumpAndSettle();
+          expect(api.deletionRequests, action == 'Cancel' ? 0 : 1);
+        }
+        expect(
+          find.text('Deletion request is pending review.'),
+          findsOneWidget,
+        );
+      },
+    );
+  }
+
   testWidgets('Customer can request a ride and see it in My rides', (
     tester,
   ) async {

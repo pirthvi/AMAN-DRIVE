@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'account_menu.dart';
 import 'admin_applications_screen.dart';
 import 'ride_api.dart';
 import 'ride_detail_screen.dart';
@@ -111,6 +112,7 @@ class _RideScreenState extends State<RideScreen> {
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh rides',
           ),
+          AccountMenu(api: widget.api),
         ],
       ),
       body: SafeArea(
