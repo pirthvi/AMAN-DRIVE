@@ -49,7 +49,11 @@ create a commission ledger entry.
 
 ## Admin sign-in
 
-Apply migration `024_admin_login.sql` before opening the new dashboard. A
+Apply migrations through `025_admin_totp.sql` before opening the dashboard.
+Set `AMAN_ADMIN_TOTP_KEY` to 32 cryptographically random bytes expressed as
+64 hexadecimal characters in the private server environment. Keep the same
+key across API instances and restarts. Losing or rotating it requires
+re-enrolling all admins. A
 server operator can provision an admin for an existing user ID through a
 private terminal. Run the command with the API database environment loaded and
 grant only the permissions the account needs.
@@ -59,12 +63,16 @@ python -m admin_auth USER_ID EMAIL --review-drivers --manage-pricing
 ```
 
 Run this from the backend directory or inside the API container. The command
-prompts for the password and revokes previous admin sessions for that user.
+prompts for the password, displays a private setup key for a time-based
+authenticator, and checks a six-digit code before saving. It revokes previous
+admin sessions for that user. Keep the setup key out of logs and chat.
 Use a unique password of at least 15 characters and an HTTPS API endpoint.
 From the welcome screen choose **Admin sign-in**. Admin sessions expire after
 one hour. Customer and driver OTP sessions grant no admin access. Existing
 OTP-based reviewers and pricing admins must be provisioned with the command
-before using the new dashboard. Two-factor authentication is pending.
+before using the new dashboard. Admins enrolled before two-factor
+authentication must also run the command to enroll their authenticator.
+Sign-in requires the email, password and current authenticator code.
 
 The [fare planning workbook](docs/AMAN-DRIVE-Fare-Planning.xlsx) collects rates
 for both booking modes and all six vehicles. The market example is kept on a

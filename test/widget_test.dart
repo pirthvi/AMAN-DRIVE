@@ -12,11 +12,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Admin email'), findsOneWidget);
     expect(find.text('Password'), findsOneWidget);
+    expect(find.text('Authenticator code'), findsOneWidget);
     expect(find.text('Mobile number'), findsNothing);
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
     expect(find.text('Enter your email.'), findsOneWidget);
     expect(find.text('Enter your password.'), findsOneWidget);
+    expect(find.text('Enter the six-digit code.'), findsOneWidget);
   });
 
   testWidgets('Welcome screen opens sign-in for either role', (tester) async {

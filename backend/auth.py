@@ -286,6 +286,7 @@ def current_admin(credentials=Depends(bearer)):
             FROM admin_sessions AS session
             JOIN admin_credentials AS admin ON admin.user_id = session.user_id
             WHERE session.token_hash = %s AND session.expires_at > now()
+              AND admin.totp_nonce IS NOT NULL
             """,
             (admin_token_hash(credentials.credentials),),
         )

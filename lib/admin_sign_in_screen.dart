@@ -28,6 +28,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _code = TextEditingController();
   bool _busy = false;
   String? _error;
 
@@ -35,6 +36,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   void dispose() {
     _email.dispose();
     _password.dispose();
+    _code.dispose();
     super.dispose();
   }
 
@@ -52,12 +54,15 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
             body: jsonEncode({
               'email': _email.text.trim(),
               'password': _password.text,
+              'code': _code.text.trim(),
             }),
           )
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       if (response.statusCode == 401) {
-        throw Exception('Check your email and password, or try again later.');
+        throw Exception(
+          'Check your email, password and authenticator code, or try again later.',
+        );
       }
       if (response.statusCode != 200) {
         throw Exception('Admin login is unavailable. Try again later.');
@@ -65,6 +70,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final token = data['access_token'] as String;
       _password.clear();
+      _code.clear();
       Navigator.of(context).pushReplacement<void, void>(
         MaterialPageRoute(
           builder: (_) => _AdminDashboard(
@@ -117,6 +123,21 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
                     decoration: const InputDecoration(labelText: 'Password'),
                     validator: (value) =>
                         (value ?? '').isEmpty ? 'Enter your password.' : null,
+                    onFieldSubmitted: (_) => _signIn(),
+                  ),
+                  TextFormField(
+                    controller: _code,
+                    enabled: !_busy,
+                    keyboardType: TextInputType.number,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    maxLength: 6,
+                    decoration: const InputDecoration(
+                      labelText: 'Authenticator code',
+                    ),
+                    validator: (value) =>
+                        RegExp(r'^[0-9]{6}$').hasMatch(value?.trim() ?? '')
+                        ? null
+                        : 'Enter the six-digit code.',
                     onFieldSubmitted: (_) => _signIn(),
                   ),
                   const SizedBox(height: 16),
