@@ -12,6 +12,8 @@ app = FastAPI(title="AMAN DRIVE API", version="0.1.0")
 from rides import router as rides_router
 app.include_router(rides_router)
 app.include_router(auth_router)
+from admin_pricing import router as pricing_admin_router
+app.include_router(pricing_admin_router)
 
 from driver_documents import router as documents_router
 from driver_documents import admin_router as document_admin_router
