@@ -73,13 +73,22 @@ class _RideScreenState extends State<RideScreen> {
       if (destination == null) {
         message = 'Choose a more specific destination address.';
       } else {
-        final meters = await widget.api.roadDistance(
+        final route = await widget.api.routePreview(
           pickupLatitude: pickup.latitude,
           pickupLongitude: pickup.longitude,
           destinationLatitude: destination.latitude,
           destinationLongitude: destination.longitude,
+          mode: _mode,
+          vehicle: _vehicle,
         );
-        message = 'Road distance: ${(meters / 1000).toStringAsFixed(1)} km';
+        final kilometers = (route.distanceMeters / 1000).toStringAsFixed(1);
+        final fare = switch (route.amountPaisa) {
+          final amount? =>
+            'Estimated fare: PKR ${(amount / 100).toStringAsFixed(2)}',
+          null when _vehicle == null => 'Select a vehicle to check the fare.',
+          null => 'Fare estimate is not available for this booking.',
+        };
+        message = 'Road distance: $kilometers km\n$fare';
       }
     } catch (_) {
       message = 'Road distance unavailable. You can still request a ride.';
@@ -282,6 +291,8 @@ class _RideScreenState extends State<RideScreen> {
                           : (value) => setState(() {
                               _vehicle = value;
                               _showVehicleError = false;
+                              _routeRevision++;
+                              _routeMessage = null;
                             }),
                     ),
                     if (_showVehicleError)

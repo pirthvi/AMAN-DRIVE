@@ -60,11 +60,13 @@ class RideApi {
     await _send('/rides/$id/accept', body: const {});
   }
 
-  Future<num> roadDistance({
+  Future<({num distanceMeters, int? amountPaisa})> routePreview({
     required double pickupLatitude,
     required double pickupLongitude,
     required double destinationLatitude,
     required double destinationLongitude,
+    required String mode,
+    required String? vehicle,
   }) async {
     final result = await _send(
       '/rides/route-preview',
@@ -74,9 +76,15 @@ class RideApi {
           'latitude': destinationLatitude,
           'longitude': destinationLongitude,
         },
+        if (vehicle != null) 'booking_mode': mode,
+        'vehicle_type': ?vehicle,
       },
     ) as Map<String, dynamic>;
-    return result['distance_meters'] as num;
+    final fare = result['fare'] as Map<String, dynamic>?;
+    return (
+      distanceMeters: result['distance_meters'] as num,
+      amountPaisa: fare?['amount_paisa'] as int?,
+    );
   }
 
   Future<bool> isApprovedDriver() async {

@@ -1,7 +1,6 @@
 import json
 import math
 import os
-from typing import Literal
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -11,6 +10,7 @@ from pydantic import BaseModel, Field
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from auth import connect_db, current_user, require_approved_driver
+from fares import BookingMode, VehicleType, estimate_fare
 
 router = APIRouter(prefix="/rides", tags=["rides"])
 
@@ -22,10 +22,8 @@ pickup, dropoff, status, created_at, accepted_at, booking_mode, vehicle_type
 class RideRequest(BaseModel):
     pickup: str = Field(min_length=1, max_length=500)
     dropoff: str = Field(min_length=1, max_length=500)
-    booking_mode: Literal["local_city", "city_to_city"] | None = None
-    vehicle_type: Literal[
-        "bike", "rickshaw", "non_ac_car", "ac_car", "loader_rickshaw", "shehzore"
-    ] | None = None
+    booking_mode: BookingMode | None = None
+    vehicle_type: VehicleType | None = None
     pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
     pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
 
@@ -38,12 +36,16 @@ class RoutePoint(BaseModel):
 class RoutePreviewRequest(BaseModel):
     pickup: RoutePoint
     destination: RoutePoint
+    booking_mode: BookingMode | None = None
+    vehicle_type: VehicleType | None = None
 
 
 @router.post("/route-preview")
 def preview_route(body: RoutePreviewRequest, user=Depends(current_user)):
     if "customer" not in user.get("roles", []):
         raise HTTPException(403, "Customer account required")
+    if (body.booking_mode is None) != (body.vehicle_type is None):
+        raise HTTPException(422, "Choose both booking mode and vehicle type")
 
     base_url = os.getenv("ROUTING_BASE_URL", "").strip().rstrip("/")
     base = urlsplit(base_url)
@@ -76,7 +78,13 @@ def preview_route(body: RoutePreviewRequest, user=Depends(current_user)):
             raise ValueError
     except (IndexError, KeyError, OverflowError, TypeError, ValueError):
         raise HTTPException(502, "Road distance service returned an invalid route") from None
-    return {"distance_meters": distance}
+    result = {"distance_meters": distance}
+    if body.booking_mode is not None:
+        with connect_db() as conn:
+            result["fare"] = estimate_fare(
+                conn, body.booking_mode, body.vehicle_type, distance
+            )
+    return result
 
 
 @router.get("/mine")

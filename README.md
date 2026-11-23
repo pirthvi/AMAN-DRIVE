@@ -35,4 +35,7 @@ Set `ROUTING_BASE_URL` in the backend environment to a trusted OSRM-compatible
 service to enable customer road-distance previews. Use HTTPS outside a private
 network. The routing service receives the selected pickup and destination
 coordinates and must support the `driving` profile. No provider is configured
-by default. This preview does not set a fare or enforce vehicle-specific routing.
+by default. With a vehicle selected, the route preview includes a PKR estimate
+when an effective fare rule exists for that vehicle and booking mode. The fare
+migration starts with an empty rule table. The estimate does not lock a booking
+price or enforce vehicle-specific routing.
