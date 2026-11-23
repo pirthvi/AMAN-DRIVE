@@ -4,6 +4,7 @@ import 'account_menu.dart';
 import 'address_lookup.dart';
 import 'admin_applications_screen.dart';
 import 'booking_choices.dart';
+import 'fare_offers_screen.dart';
 import 'pickup_location.dart';
 import 'ride_api.dart';
 import 'ride_detail_screen.dart';
@@ -39,6 +40,9 @@ class _RideScreenState extends State<RideScreen> {
   bool _routing = false;
   String? _routeMessage;
   int _routeRevision = 0;
+  PickupPoint? _fareDestination;
+  int? _suggestedFare;
+  final _fareOffer = TextEditingController();
 
   @override
   void initState() {
@@ -52,6 +56,9 @@ class _RideScreenState extends State<RideScreen> {
     setState(() {
       _routeRevision++;
       _routeMessage = null;
+      _fareDestination = null;
+      _suggestedFare = null;
+      _fareOffer.clear();
     });
   }
 
@@ -61,6 +68,7 @@ class _RideScreenState extends State<RideScreen> {
       setState(() => _routeMessage = 'Enter the destination address first.');
       return;
     }
+    _clearRoute();
     final revision = _routeRevision;
     setState(() {
       _routing = true;
@@ -81,6 +89,16 @@ class _RideScreenState extends State<RideScreen> {
           mode: _mode,
           vehicle: _vehicle,
         );
+        if (!mounted || revision != _routeRevision) return;
+        setState(() {
+          _fareDestination = route.amountPaisa == null
+              ? null
+              : (
+                  latitude: destination.latitude,
+                  longitude: destination.longitude,
+                );
+          _suggestedFare = route.amountPaisa;
+        });
         final kilometers = (route.distanceMeters / 1000).toStringAsFixed(1);
         final fare = switch (route.amountPaisa) {
           final amount? =>
@@ -104,6 +122,7 @@ class _RideScreenState extends State<RideScreen> {
   void dispose() {
     _pickup.dispose();
     _dropoff.dispose();
+    _fareOffer.dispose();
     super.dispose();
   }
 
@@ -148,6 +167,12 @@ class _RideScreenState extends State<RideScreen> {
         vehicle: vehicle,
         pickupLatitude: _pickupPoint?.latitude,
         pickupLongitude: _pickupPoint?.longitude,
+        destination: _fareDestination,
+        offerPaisa: _fareDestination == null
+            ? null
+            : _fareOffer.text.trim().isEmpty
+            ? _suggestedFare
+            : parseFarePaisa(_fareOffer.text),
       );
       if (mounted) {
         _pickup.clear();
@@ -291,8 +316,7 @@ class _RideScreenState extends State<RideScreen> {
                           : (value) => setState(() {
                               _vehicle = value;
                               _showVehicleError = false;
-                              _routeRevision++;
-                              _routeMessage = null;
+                              _clearRoute();
                             }),
                     ),
                     if (_showVehicleError)
@@ -353,9 +377,29 @@ class _RideScreenState extends State<RideScreen> {
                       ),
                     if (_routeMessage case final routeMessage?)
                       Text(routeMessage),
+                    if (_fareDestination != null)
+                      TextFormField(
+                        controller: _fareOffer,
+                        enabled: !_saving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Your offer (PKR, optional)',
+                        ),
+                        validator: (value) =>
+                            (value ?? '').trim().isNotEmpty &&
+                                parseFarePaisa(value!) == null
+                            ? 'Enter a valid amount in rupees.'
+                            : null,
+                      ),
                     FilledButton(
-                      onPressed: _saving ? null : _request,
-                      child: const Text('Request ride'),
+                      onPressed: _saving || _routing ? null : _request,
+                      child: Text(
+                        _suggestedFare == null
+                            ? 'Request ride'
+                            : 'Request ride with offer',
+                      ),
                     ),
                   ],
                 ),
@@ -400,6 +444,24 @@ class _RideScreenState extends State<RideScreen> {
     if (mounted) _reload();
   }
 
+  Future<void> _openOffers(int id) async {
+    final locked = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => FareOffersScreen(
+          api: widget.api,
+          rideId: id,
+          driver: widget.driver,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (locked == true) {
+      await _openRide(id);
+    } else {
+      _reload();
+    }
+  }
+
   Widget _rideList(
     Future<List<Map<String, dynamic>>> future, {
     required String emptyMessage,
@@ -430,7 +492,14 @@ class _RideScreenState extends State<RideScreen> {
                       (ride['status'] as String).replaceAll('_', ' '),
                     ].join(' · '),
                   ),
-                  trailing: canAccept
+                  trailing: ride['negotiated'] == true
+                      ? TextButton(
+                          onPressed: _saving
+                              ? null
+                              : () => _openOffers(ride['id'] as int),
+                          child: const Text('Fare offers'),
+                        )
+                      : canAccept
                       ? TextButton(
                           onPressed: _saving
                               ? null

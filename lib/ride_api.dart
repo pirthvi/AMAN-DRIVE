@@ -42,6 +42,8 @@ class RideApi {
     required String vehicle,
     double? pickupLatitude,
     double? pickupLongitude,
+    int? offerPaisa,
+    ({double latitude, double longitude})? destination,
   }) async {
     await _send(
       '/rides',
@@ -52,8 +54,43 @@ class RideApi {
         'vehicle_type': vehicle,
         'pickup_latitude': ?pickupLatitude,
         'pickup_longitude': ?pickupLongitude,
+        'offer_paisa': ?offerPaisa,
+        if (destination != null)
+          'destination_point': {
+            'latitude': destination.latitude,
+            'longitude': destination.longitude,
+          },
       },
     );
+  }
+
+  Future<Map<String, dynamic>> fareOffers(int id) async =>
+      await _send('/rides/$id/offers') as Map<String, dynamic>;
+
+  Future<void> counterFare(int id, int offerId, int amountPaisa) async {
+    await _send(
+      '/rides/$id/offers',
+      body: {'previous_offer_id': offerId, 'amount_paisa': amountPaisa},
+    );
+  }
+
+  Future<void> assentToFare(
+    int id,
+    int offerId,
+    double latitude,
+    double longitude,
+  ) async {
+    await _send(
+      '/rides/$id/offers/driver-assent',
+      body: {
+        'offer_id': offerId,
+        'driver_location': {'latitude': latitude, 'longitude': longitude},
+      },
+    );
+  }
+
+  Future<void> lockFare(int id, int offerId) async {
+    await _send('/rides/$id/offers/lock', body: {'offer_id': offerId});
   }
 
   Future<void> accept(int id) async {

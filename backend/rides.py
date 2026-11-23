@@ -123,7 +123,8 @@ def list_own_rides(user=Depends(current_user)):
     with connect_db() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT " + COLUMNS + """
+                "SELECT " + COLUMNS + """,
+                       EXISTS (SELECT 1 FROM ride_negotiations WHERE ride_id = rides.id) AS negotiated
                 FROM rides
                 WHERE customer_user_id = %s
                 ORDER BY created_at DESC, id DESC
@@ -139,7 +140,8 @@ def list_available_rides(user=Depends(require_approved_driver)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type
+                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type,
+                       EXISTS (SELECT 1 FROM ride_negotiations WHERE ride_id = rides.id) AS negotiated
                 FROM rides
                 WHERE status = 'requested'
                   AND driver_user_id IS NULL
@@ -168,7 +170,8 @@ def list_assigned_rides(user=Depends(require_approved_driver)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type, accepted_at
+                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type, accepted_at,
+                       EXISTS (SELECT 1 FROM ride_negotiations WHERE ride_id = rides.id) AS negotiated
                 FROM rides
                 WHERE driver_user_id = %s
                 ORDER BY accepted_at DESC NULLS LAST, id DESC
@@ -347,6 +350,10 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                 (ride_id,),
             )
             offers = cur.fetchall()
+            if role == "driver":
+                for offer in offers:
+                    amount = offer["amount_paisa"]
+                    offer["driver_after_commission_paisa"] = amount - transport_commission(amount)
             # A driver outside the conversation only sees the opening offer.
             if role == "driver" and ride["driver_user_id"] is None:
                 offers = offers[:1]

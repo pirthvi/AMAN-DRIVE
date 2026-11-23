@@ -1,3 +1,4 @@
+import 'package:aman_drive/fare_offers_screen.dart';
 import 'package:aman_drive/ride_api.dart';
 import 'package:aman_drive/ride_screen.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,30 @@ class _RideApi extends RideApi {
 
   final rides = <Map<String, dynamic>>[];
   int deletionRequests = 0;
+
+  bool driverAssented = false;
+  final lockedOffers = <int>[];
+
+  @override
+  Future<Map<String, dynamic>> fareOffers(int id) async => {
+    'expires_at': DateTime.now()
+        .add(const Duration(minutes: 10))
+        .toIso8601String(),
+    'agreement': null,
+    'offers': [
+      {
+        'id': 17,
+        'amount_paisa': 150000,
+        'offered_by': 'driver',
+        'driver_assented': driverAssented,
+      },
+    ],
+  };
+
+  @override
+  Future<void> lockFare(int id, int offerId) async {
+    lockedOffers.add(offerId);
+  }
 
   @override
   Future<void> requestAccountDeletion() async {
@@ -40,6 +65,8 @@ class _RideApi extends RideApi {
     required String vehicle,
     double? pickupLatitude,
     double? pickupLongitude,
+    int? offerPaisa,
+    ({double latitude, double longitude})? destination,
   }) async {
     await request(pickup, dropoff);
     rides.last.addAll({'booking_mode': mode, 'vehicle_type': vehicle});
@@ -52,6 +79,38 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Only the customer sees lock after driver assent', (
+    tester,
+  ) async {
+    final api = _RideApi();
+    Future<void> showOffers(bool driver) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FareOffersScreen(api: api, rideId: 1, driver: driver),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final lock = find.text('Lock fare · PKR 1500.00');
+    await showOffers(false);
+    expect(lock, findsNothing);
+    await showOffers(true);
+    expect(find.text('Agree to fare'), findsOneWidget);
+    expect(lock, findsNothing);
+
+    api.driverAssented = true;
+    await showOffers(true);
+    expect(lock, findsNothing);
+    expect(find.text('Agree to fare'), findsNothing);
+    await showOffers(false);
+    expect(lock, findsOneWidget);
+    await tester.tap(lock);
+    await tester.pumpAndSettle();
+    expect(api.lockedOffers, [17]);
+  });
+
   for (final driver in [false, true]) {
     testWidgets(
       '${driver ? 'Driver' : 'Customer'} must confirm an account deletion request',
