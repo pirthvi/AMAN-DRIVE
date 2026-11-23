@@ -3,7 +3,7 @@ import json
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
-from auth import can_review_drivers, connect_db, current_user
+from auth import connect_db, current_admin, current_user
 
 router = APIRouter(prefix="/driver", tags=["Driver documents"])
 RULES = json.loads(
@@ -124,11 +124,11 @@ from fastapi import Response
 admin_router = APIRouter(prefix="/admin/drivers", tags=["Driver review"])
 
 def require_document_admin(user):
-    if not can_review_drivers(user["user_id"]):
+    if not user["can_review_drivers"]:
         raise HTTPException(403, "Admin permission required")
 
 @admin_router.get("/applications")
-def list_pending_applications(user: dict = Depends(current_user)):
+def list_pending_applications(user: dict = Depends(current_admin)):
     require_document_admin(user)
     with connect_db() as conn:
         with conn.cursor() as cur:
@@ -181,7 +181,7 @@ def own_document(document_type: str, user: dict = Depends(current_user)):
     return read_private_document(driver_id(user), document_type)
 
 @admin_router.get("/{user_id}/documents")
-def admin_document_list(user_id: int, user: dict = Depends(current_user)):
+def admin_document_list(user_id: int, user: dict = Depends(current_admin)):
     require_document_admin(user)
     with connect_db() as conn:
         with conn.cursor() as cur:
@@ -201,7 +201,7 @@ def admin_document_list(user_id: int, user: dict = Depends(current_user)):
 
 @admin_router.get("/{user_id}/documents/{document_type}")
 def admin_document(user_id: int, document_type: str,
-                   user: dict = Depends(current_user)):
+                   user: dict = Depends(current_admin)):
     require_document_admin(user)
     return read_private_document(user_id, document_type)
 
@@ -358,6 +358,6 @@ def own_application(user: dict = Depends(current_user)):
     return application_view(driver_id(user))
 
 @admin_router.get("/{user_id}/application")
-def admin_application(user_id: int, user: dict = Depends(current_user)):
+def admin_application(user_id: int, user: dict = Depends(current_admin)):
     require_document_admin(user)
     return application_view(user_id)

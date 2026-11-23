@@ -6,7 +6,7 @@ from psycopg.rows import dict_row
 from psycopg.types.range import Range
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from auth import can_manage_pricing, connect_db, current_user
+from auth import connect_db, current_admin
 from fares import BookingMode, DEFAULT_COMMISSION_BPS, VehicleType
 
 router = APIRouter(prefix="/admin/pricing", tags=["Admin pricing"])
@@ -34,8 +34,8 @@ class FareRuleUpdate(BaseModel):
     pickup_allowance_seconds: Nonnegative
 
 
-def require_pricing_admin(user=Depends(current_user)):
-    if not can_manage_pricing(user["user_id"]):
+def require_pricing_admin(user=Depends(current_admin)):
+    if not user["can_manage_pricing"]:
         raise HTTPException(403, "Pricing admin access required")
     return user
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'admin_sign_in_screen.dart';
 import 'phone_screen.dart';
 
 import 'package:flutter/material.dart';
@@ -126,6 +127,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   const SizedBox(height: 14),
                   roleButton('Driver', Icons.drive_eta_outlined),
                   const SizedBox(height: 24),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => const AdminSignInScreen(),
+                      ),
+                    ),
+                    child: const Text('Admin sign-in'),
+                  ),
                   if (selectedRole != null)
                     Text(
                       '$selectedRole selected',

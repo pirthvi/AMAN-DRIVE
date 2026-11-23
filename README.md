@@ -46,3 +46,26 @@ leave the fare unavailable. Return probabilities are configured inputs.
 Confirmed return bookings and automatic demand analysis are pending. The
 migrations include no tariffs. Previewing does not lock the booking price or
 create a commission ledger entry.
+
+## Admin sign-in
+
+Apply migration `024_admin_login.sql` before opening the new dashboard. A
+server operator can provision an admin for an existing user ID through a
+private terminal. Run the command with the API database environment loaded and
+grant only the permissions the account needs.
+
+```bash
+python -m admin_auth USER_ID EMAIL --review-drivers --manage-pricing
+```
+
+Run this from the backend directory or inside the API container. The command
+prompts for the password and revokes previous admin sessions for that user.
+Use a unique password of at least 15 characters and an HTTPS API endpoint.
+From the welcome screen choose **Admin sign-in**. Admin sessions expire after
+one hour. Customer and driver OTP sessions grant no admin access. Existing
+OTP-based reviewers and pricing admins must be provisioned with the command
+before using the new dashboard. Two-factor authentication is pending.
+
+The [fare planning workbook](docs/AMAN-DRIVE-Fare-Planning.xlsx) collects rates
+for both booking modes and all six vehicles. The market example is kept on a
+separate sheet.

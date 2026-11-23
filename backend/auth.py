@@ -16,21 +16,6 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 logger = logging.getLogger("uvicorn.error")
 
 
-def can_review_drivers(user_id):
-    allowed = {
-        value.strip()
-        for value in os.getenv("AMAN_DRIVER_ADMIN_IDS", "").split(",")
-        if value.strip()
-    }
-    return str(user_id) in allowed
-
-
-def can_manage_pricing(user_id):
-    return str(user_id) in {
-        entry.strip() for entry in os.getenv("AMAN_PRICING_ADMIN_IDS", "").split(",")
-    }
-
-
 def connect_db():
     return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "db"),
@@ -277,8 +262,6 @@ def _verify_otp(body, *, deletion=False):
                         "expires_in": 86400,
                         "user_id": user_id,
                         "selected_role": body.role,
-                        "can_review_drivers": can_review_drivers(user_id),
-                        "can_manage_pricing": can_manage_pricing(user_id),
                     }
 
     if result is None:
@@ -287,6 +270,29 @@ def _verify_otp(body, *, deletion=False):
 
 
 bearer = HTTPBearer(auto_error=False)
+
+
+def admin_token_hash(token):
+    return hashlib.sha256(b"admin-session:" + token.encode()).digest()
+
+
+def current_admin(credentials=Depends(bearer)):
+    if credentials is None or len(credentials.credentials) > 128:
+        raise HTTPException(401, "Admin sign-in required")
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT admin.user_id, admin.can_review_drivers, admin.can_manage_pricing
+            FROM admin_sessions AS session
+            JOIN admin_credentials AS admin ON admin.user_id = session.user_id
+            WHERE session.token_hash = %s AND session.expires_at > now()
+            """,
+            (admin_token_hash(credentials.credentials),),
+        )
+        admin = cur.fetchone()
+    if admin is None:
+        raise HTTPException(401, "Admin sign-in required")
+    return admin
 
 
 @router.get("/me")
@@ -340,8 +346,8 @@ def request_account_deletion(user=Depends(current_user)):
 
 
 @router.get("/admin/account-deletion-requests")
-def list_account_deletion_requests(user=Depends(current_user)):
-    if not can_review_drivers(user["user_id"]):
+def list_account_deletion_requests(user=Depends(current_admin)):
+    if not user["can_review_drivers"]:
         raise HTTPException(403, "Admin access required")
     with connect_db() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -388,8 +394,8 @@ def _record_deletion_request(conn, user_id):
 
 
 @router.post("/admin/account-deletion-requests/{user_id}/complete")
-def complete_account_deletion(user_id: int, user=Depends(current_user)):
-    if not can_review_drivers(user["user_id"]):
+def complete_account_deletion(user_id: int, user=Depends(current_admin)):
+    if not user["can_review_drivers"]:
         raise HTTPException(403, "Admin access required")
 
     with connect_db() as conn:
@@ -518,10 +524,10 @@ class DriverReviewRequest(_ReviewModel):
 def review_driver(
     driver_id: str,
     body: DriverReviewRequest,
-    reviewer: dict = _aman_depends(current_user),
+    reviewer: dict = _aman_depends(current_admin),
 ):
     reviewer_id = str(reviewer["user_id"])
-    if not can_review_drivers(reviewer_id):
+    if not reviewer.get("can_review_drivers"):
         raise _aman_http_error(403, "Admin permission required")
     if driver_id == reviewer_id:
         raise _aman_http_error(403, "Self-review is not allowed")

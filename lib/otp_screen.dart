@@ -35,8 +35,6 @@ class _OtpScreenState extends State<OtpScreen> {
   bool get _working => _busy || _resending;
   String? _error;
   RideApi? _session;
-  bool _canReviewDrivers = false;
-  bool _canManagePricing = false;
 
   @override
   void initState() {
@@ -106,12 +104,7 @@ class _OtpScreenState extends State<OtpScreen> {
         MaterialPageRoute<void>(
           builder: (_) => driver && !approved
               ? DriverApplicationScreen(accessToken: api.token)
-              : RideScreen(
-                  api: api,
-                  driver: driver,
-                  canReviewDrivers: _canReviewDrivers,
-                  canManagePricing: _canManagePricing,
-                ),
+              : RideScreen(api: api, driver: driver),
         ),
       );
     } catch (error) {
@@ -132,8 +125,6 @@ class _OtpScreenState extends State<OtpScreen> {
     if (token is! String || token.trim().isEmpty) {
       throw Exception('Login token missing. Please sign in again.');
     }
-    _canReviewDrivers = result['can_review_drivers'] == true;
-    _canManagePricing = result['can_manage_pricing'] == true;
     return RideApi(token);
   }
 
