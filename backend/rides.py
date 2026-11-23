@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
@@ -559,6 +559,33 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
         raise HTTPException(409, "The driver already has an active ride") from None
 
 
+@router.get("/driver-commission")
+def list_driver_commission(
+    before_id: int | None = Query(default=None, gt=0, le=9223372036854775807),
+    limit: int = Query(default=50, ge=1, le=100),
+    user=Depends(current_user),
+):
+    if "driver" not in user["roles"]:
+        raise HTTPException(403, "Driver account required")
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT id, ride_id, transportation_fare_paisa, commission_paisa, recorded_at
+            FROM driver_commission_ledger
+            WHERE driver_user_id = %s AND id <= %s
+            ORDER BY id DESC
+            LIMIT %s
+            """,
+            (user["user_id"], 9223372036854775807 if before_id is None else before_id - 1,
+             limit + 1),
+        )
+        entries = cur.fetchall()
+    return {
+        "entries": entries[:limit],
+        "next_before_id": entries[limit - 1]["id"] if len(entries) > limit else None,
+    }
+
+
 @router.get("/{ride_id}")
 def get_ride(ride_id: int, user=Depends(current_user)):
     roles = user.get("roles", [])
@@ -595,6 +622,8 @@ def complete_ride(ride_id: int, user=Depends(require_approved_driver)):
 
 def advance_ride(ride_id, driver_id, previous, target):
     with connect_db() as conn:
+        # Acquire the write lock before the row lock to match account deletion.
+        conn.execute("LOCK TABLE rides IN ROW EXCLUSIVE MODE")
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -621,4 +650,15 @@ def advance_ride(ride_id, driver_id, previous, target):
                 """,
                 (target, target, ride_id),
             )
+            if target == "completed":
+                cur.execute(
+                    """
+                    INSERT INTO driver_commission_ledger
+                        (ride_id, driver_user_id, transportation_fare_paisa, commission_paisa)
+                    SELECT ride_id, %s, amount_paisa, commission_paisa
+                    FROM ride_fare_agreements
+                    WHERE ride_id = %s
+                    """,
+                    (driver_id, ride_id),
+                )
     return {"status": target}
