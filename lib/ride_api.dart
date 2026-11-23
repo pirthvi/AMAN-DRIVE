@@ -212,6 +212,14 @@ class RideApi {
     );
   }
 
+  Future<Map<String, dynamic>> dailyDriverReport({DateTime? day}) async {
+    final query = day == null
+        ? ''
+        : '?day=${day.toIso8601String().split('T').first}';
+    return await _send('/admin/pricing/daily-driver-report$query')
+        as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>?> pricingRule(
     String mode,
     String vehicle, {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'admin_applications_screen.dart';
+import 'admin_driver_report_screen.dart';
 import 'admin_pricing_screen.dart';
 import 'auth_api.dart';
 import 'ride_api.dart';
@@ -229,6 +230,16 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                     ? null
                     : () =>
                           _open(AdminPricingScreen(api: RideApi(widget.token))),
+              ),
+            if (widget.canManagePricing)
+              ListTile(
+                title: const Text('Daily driver report'),
+                leading: const Icon(Icons.summarize_outlined),
+                onTap: _leaving
+                    ? null
+                    : () => _open(
+                        AdminDriverReportScreen(api: RideApi(widget.token)),
+                      ),
               ),
             if (widget.canReviewDrivers)
               ListTile(

@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
@@ -228,3 +229,47 @@ def create_return_rule(
             (row["id"], admin["user_id"]),
         )
         return {"rule": row}
+
+
+@router.get("/daily-driver-report", dependencies=[Depends(require_pricing_admin)])
+def daily_driver_report(day: date | None = None):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT COALESCE(%s, (now() AT TIME ZONE 'Asia/Karachi')::date) AS day",
+            (day,),
+        )
+        day = cur.fetchone()["day"]
+        cur.execute(
+            """
+            WITH bounds AS (
+                SELECT %s::date::timestamp AT TIME ZONE 'Asia/Karachi' AS start_at,
+                       (%s::date + 1)::timestamp AT TIME ZONE 'Asia/Karachi' AS end_at
+            ), events AS (
+                SELECT ride.driver_user_id, 1 AS accepted, 0 AS completed,
+                       0 AS recorded, 0 AS fare, 0 AS commission
+                FROM rides AS ride CROSS JOIN bounds
+                WHERE ride.accepted_at >= start_at AND ride.accepted_at < end_at
+                  AND ride.driver_user_id IS NOT NULL
+                UNION ALL
+                SELECT ride.driver_user_id, 0, 1, (ledger.ride_id IS NOT NULL)::int,
+                       COALESCE(ledger.transportation_fare_paisa, 0),
+                       COALESCE(ledger.commission_paisa, 0)
+                FROM rides AS ride CROSS JOIN bounds
+                LEFT JOIN driver_commission_ledger AS ledger ON ledger.ride_id = ride.id
+                WHERE ride.completed_at >= start_at AND ride.completed_at < end_at
+                  AND ride.driver_user_id IS NOT NULL
+            ), totals AS (
+                SELECT driver_user_id, sum(accepted) AS accepted_rides,
+                       sum(completed) AS completed_rides, sum(recorded) AS recorded_rides,
+                       sum(fare) AS fare_paisa, sum(commission) AS commission_paisa
+                FROM events
+                GROUP BY driver_user_id
+            )
+            SELECT totals.*, application.details ->> 'full_name' AS driver_name
+            FROM totals
+            LEFT JOIN driver_applications AS application ON application.user_id = totals.driver_user_id
+            ORDER BY driver_name NULLS LAST, driver_user_id
+            """,
+            (day, day),
+        )
+        return {"day": day, "drivers": cur.fetchall()}
