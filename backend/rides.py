@@ -308,6 +308,7 @@ def _negotiation_participant(cur, ride_id, user, *, lock=False):
                rides.booking_mode, rides.pickup_latitude, rides.pickup_longitude,
                negotiation.destination_latitude, negotiation.destination_longitude,
                negotiation.driver_user_id, negotiation.expires_at,
+               negotiation.rejected_by, negotiation.rejected_offer_id,
                negotiation.expires_at > clock_timestamp() AS is_open
         FROM ride_negotiations AS negotiation
         JOIN rides ON rides.id = negotiation.ride_id
@@ -378,6 +379,12 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
                 "expires_at": ride["expires_at"],
                 "offers": offers,
                 "agreement": agreement,
+                "rejected_by": ride["rejected_by"],
+                "can_reject": bool(
+                    ride["status"] == "requested" and ride["is_open"] and offers
+                    and offers[-1]["offered_by"] != role
+                    and (role == "customer" or ride["driver_user_id"] == user["user_id"])
+                ),
                 "commission_bps": commission_bps if agreement is None else None,
             }
 
@@ -406,12 +413,37 @@ def counter_fare_offer(ride_id: int, body: Counteroffer, user=Depends(current_us
             return _insert_offer(cur, ride_id, role, body.amount_paisa)
 
 
+@router.post("/{ride_id}/offers/reject")
+def reject_fare_offer(ride_id: int, body: OfferSelection, user=Depends(current_user)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ride, role = _negotiation_participant(cur, ride_id, user, lock=True)
+        if role == "driver" and ride["driver_user_id"] != user["user_id"]:
+            raise HTTPException(403, "Only a participating driver can close the negotiation")
+
+        result = {"rejected_by": role, "offer_id": body.offer_id}
+        if ride["rejected_by"] == role and ride["rejected_offer_id"] == body.offer_id:
+            return result
+        offer = _require_current_offer(cur, ride, ride_id, body.offer_id)
+        if offer["offered_by"] == role:
+            raise HTTPException(409, "Only the other participant can reject this offer")
+
+        cur.execute(
+            """
+            UPDATE ride_negotiations
+            SET rejected_by = %s, rejected_offer_id = %s, expires_at = clock_timestamp()
+            WHERE ride_id = %s
+            """,
+            (role, body.offer_id, ride_id),
+        )
+        return result
+
+
 def _require_current_offer(cur, ride, ride_id, offer_id):
     cur.execute("SELECT clock_timestamp() AS now")
     if ride["status"] != "requested" or ride["expires_at"] <= cur.fetchone()["now"]:
         raise HTTPException(409, "Fare negotiation has closed")
     cur.execute(
-        "SELECT id, amount_paisa FROM ride_fare_offers "
+        "SELECT id, offered_by, amount_paisa FROM ride_fare_offers "
         "WHERE ride_id = %s ORDER BY id DESC LIMIT 1",
         (ride_id,),
     )

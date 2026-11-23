@@ -143,6 +143,10 @@ class RideApi {
     );
   }
 
+  Future<void> rejectFare(int id, int offerId) async {
+    await _send('/rides/$id/offers/reject', body: {'offer_id': offerId});
+  }
+
   Future<void> lockFare(int id, int offerId) async {
     await _send('/rides/$id/offers/lock', body: {'offer_id': offerId});
   }

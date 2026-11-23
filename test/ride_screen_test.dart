@@ -11,6 +11,15 @@ class _RideApi extends RideApi {
   int deletionRequests = 0;
 
   bool driverAssented = false;
+  bool canRejectOffer = false;
+  String? rejectedBy;
+
+  @override
+  Future<void> rejectFare(int id, int offerId) async {
+    expect(offerId, 17);
+    rejectedBy = 'customer';
+  }
+
   final lockedOffers = <int>[];
 
   final commissionCursors = <int?>[];
@@ -38,6 +47,8 @@ class _RideApi extends RideApi {
         .add(const Duration(minutes: 10))
         .toIso8601String(),
     'agreement': null,
+    'can_reject': canRejectOffer && rejectedBy == null,
+    'rejected_by': rejectedBy,
     'offers': [
       {
         'id': 17,
@@ -98,6 +109,29 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Rejecting a fare requires confirmation and closes the offer', (
+    tester,
+  ) async {
+    final api = _RideApi()..canRejectOffer = true;
+    await tester.pumpWidget(
+      MaterialApp(home: FareOffersScreen(api: api, rideId: 1, driver: false)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reject offer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep negotiating'));
+    await tester.pumpAndSettle();
+    expect(api.rejectedBy, isNull);
+
+    await tester.tap(find.text('Reject offer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('End negotiation'));
+    await tester.pumpAndSettle();
+    expect(api.rejectedBy, 'customer');
+    expect(find.text('The customer rejected the fare offer.'), findsOneWidget);
+    expect(find.text('Reject offer'), findsNothing);
+  });
+
   testWidgets('Driver can view and page through recorded commissions', (
     tester,
   ) async {

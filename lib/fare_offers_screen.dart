@@ -68,6 +68,30 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
     }
   }
 
+  Future<void> _reject(int offerId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reject this fare offer?'),
+        content: const Text(
+          'This ends the fare negotiation. The ride will stay unconfirmed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Keep negotiating'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('End negotiation'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _submit(() => widget.api.rejectFare(widget.rideId, offerId));
+  }
+
   Future<void> _assent(int offerId, int? commissionBps) async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw Exception('Turn on GPS to agree to this fare.');
@@ -150,7 +174,13 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
                   onPressed: () => Navigator.pop(context, true),
                   child: const Text('Open ride'),
                 ),
-              ] else if (expired)
+              ] else if (result['rejected_by'] case final String rejectedBy)
+                Text(
+                  rejectedBy == 'driver'
+                      ? 'The driver rejected the fare offer.'
+                      : 'The customer rejected the fare offer.',
+                )
+              else if (expired)
                 const Text('This fare negotiation has expired.')
               else ...[
                 if (latest['driver_after_commission_paisa']
@@ -182,6 +212,11 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
                     child: Text(
                       'Lock fare · ${_rupees(latest['amount_paisa'] as int)}',
                     ),
+                  ),
+                if (result['can_reject'] == true)
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => _reject(id),
+                    child: const Text('Reject offer'),
                   ),
                 if (latest['offered_by'] != role) ...[
                   TextField(
