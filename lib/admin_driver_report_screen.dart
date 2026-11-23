@@ -49,6 +49,69 @@ class _AdminDriverReportScreenState extends State<AdminDriverReportScreen> {
   String _pkr(int paisa) =>
       'PKR ${paisa ~/ 100}.${(paisa % 100).toString().padLeft(2, '0')}';
 
+  Future<void> _showCommission(Map<String, dynamic> driver) async {
+    final driverId = driver['driver_user_id'] as int;
+    try {
+      final entries = await widget.api.unpaidDriverCommission(driverId);
+      if (!mounted) return;
+      final entry = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text('Unpaid commission · ${_name(driver)}'),
+          children: [
+            if (entries.isEmpty)
+              const ListTile(title: Text('No unpaid commission.')),
+            for (final row in entries)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, row),
+                child: Text(
+                  'Ride #${row['ride_id'] ?? '—'} · ${_pkr(row['commission_paisa'] as int)}',
+                ),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || entry == null) return;
+      final received = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Confirm payment received'),
+          content: Text(
+            'Record ${_pkr(entry['commission_paisa'] as int)} as received?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Record payment'),
+            ),
+          ],
+        ),
+      );
+      if (received != true) return;
+      await widget.api.recordDriverCommissionPayment(
+        driverId,
+        entry['id'] as int,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Commission payment recorded.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not update commission. Try again.'),
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -117,6 +180,11 @@ class _AdminDriverReportScreenState extends State<AdminDriverReportScreen> {
                   Card(
                     child: ListTile(
                       title: Text(_name(driver)),
+                      trailing: IconButton(
+                        tooltip: 'View unpaid commission',
+                        onPressed: () => _showCommission(driver),
+                        icon: const Icon(Icons.receipt_long_outlined),
+                      ),
                       subtitle: Text(
                         '${driver['accepted_rides']} accepted · ${driver['completed_rides']} completed\n'
                         'Recorded fares · ${_pkr(driver['fare_paisa'] as int)}\n'

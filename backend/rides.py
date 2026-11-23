@@ -162,10 +162,30 @@ def list_own_rides(user=Depends(current_user)):
             return cur.fetchall()
 
 
+def _require_commission_current(cur, driver_id, *, customer=False):
+    cur.execute(
+        """
+        SELECT 1 FROM driver_commission_ledger
+        WHERE driver_user_id = %s AND paid_at IS NULL AND commission_paisa > 0
+          AND recorded_at <= statement_timestamp() - INTERVAL '168 hours'
+        LIMIT 1
+        """,
+        (driver_id,),
+    )
+    if cur.fetchone() is not None:
+        message = (
+            "This driver cannot take new rides until their overdue commission is paid."
+            if customer else
+            "New rides are locked. Ask AMAN DRIVE to confirm your overdue commission payment."
+        )
+        raise HTTPException(409, message)
+
+
 @router.get("/available")
 def list_available_rides(user=Depends(require_approved_driver)):
     with connect_db() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            _require_commission_current(cur, user["user_id"])
             cur.execute(
                 """
                 SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type,
@@ -289,6 +309,7 @@ def accept_ride(
     try:
         with connect_db() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
+                _require_commission_current(cur, user["user_id"])
                 cur.execute(
                     """
                     UPDATE rides
@@ -482,6 +503,8 @@ def counter_fare_offer(ride_id: int, body: Counteroffer, user=Depends(current_us
     with connect_db() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             ride, role = _negotiation_participant(cur, ride_id, user, lock=True)
+            if role == "driver":
+                _require_commission_current(cur, user["user_id"])
             cur.execute("SELECT clock_timestamp() AS now")
             if ride["status"] != "requested" or ride["expires_at"] <= cur.fetchone()["now"]:
                 raise HTTPException(409, "Fare negotiation has closed")
@@ -636,6 +659,7 @@ def _fare_agreement(cur, ride_id):
 @router.post("/{ride_id}/offers/driver-assent")
 def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approved_driver)):
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        _require_commission_current(cur, user["user_id"])
         ride, role = _negotiation_participant(cur, ride_id, user)
         if role != "driver":
             raise HTTPException(403, "A driver must assent to the offer")
@@ -672,6 +696,7 @@ def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approv
             if cur.fetchone()["total"] >= 5:
                 raise HTTPException(409, "This ride already has five driver quotes")
         _require_eligible_driver(cur, user["user_id"], ride["vehicle_type"])
+        _require_commission_current(cur, user["user_id"])
         fare = _estimate_negotiated_fare(conn, ride, trip, approach)
         commission_bps = fare["commission_bps"]
         if body.expected_commission_bps is not None and body.expected_commission_bps != commission_bps:
@@ -746,6 +771,7 @@ def select_driver_quote(ride_id: int, body: QuoteSelection, user=Depends(current
         if ride["status"] != "requested" or ride["expires_at"] <= cur.fetchone()["now"]:
             raise HTTPException(409, "Fare negotiation has closed")
         _require_eligible_driver(cur, quote["driver_user_id"], ride["vehicle_type"])
+        _require_commission_current(cur, quote["driver_user_id"], customer=True)
         cur.execute(
             "UPDATE ride_negotiations SET driver_user_id = %s WHERE ride_id = %s",
             (quote["driver_user_id"], ride_id),
@@ -791,6 +817,7 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
             if driver_id is None or assent is None:
                 raise HTTPException(409, "Driver assent is required for this offer")
             _require_eligible_driver(cur, driver_id, ride["vehicle_type"])
+            _require_commission_current(cur, driver_id, customer=True)
             fare = _estimate_negotiated_fare(
                 conn, ride,
                 (assent["trip_meters"], assent["trip_seconds"]),
@@ -873,7 +900,7 @@ def list_driver_commission(
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
-            SELECT id, ride_id, transportation_fare_paisa, commission_paisa, recorded_at
+            SELECT id, ride_id, transportation_fare_paisa, commission_paisa, recorded_at, paid_at
             FROM driver_commission_ledger
             WHERE driver_user_id = %s AND id <= %s
             ORDER BY id DESC

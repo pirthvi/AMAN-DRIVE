@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 from psycopg.rows import dict_row
 from psycopg.types.range import Range
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -14,6 +14,7 @@ router = APIRouter(prefix="/admin/pricing", tags=["Admin pricing"])
 
 Nonnegative = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
 RuleId = Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
+PathId = Annotated[int, Path(gt=0, le=9223372036854775807)]
 
 
 class FareRuleUpdate(BaseModel):
@@ -273,3 +274,49 @@ def daily_driver_report(day: date | None = None):
             (day, day),
         )
         return {"day": day, "drivers": cur.fetchall()}
+
+
+@router.get("/drivers/{driver_id}/unpaid-commission", dependencies=[Depends(require_pricing_admin)])
+def unpaid_driver_commission(driver_id: PathId):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT id, ride_id, commission_paisa, recorded_at,
+                   recorded_at + INTERVAL '168 hours' AS due_at
+            FROM driver_commission_ledger
+            WHERE driver_user_id = %s AND paid_at IS NULL AND commission_paisa > 0
+            ORDER BY recorded_at, id
+            LIMIT 100
+            """,
+            (driver_id,),
+        )
+        return {"entries": cur.fetchall()}
+
+
+@router.post("/drivers/{driver_id}/commission/{entry_id}/record-payment")
+def record_driver_commission_payment(
+    driver_id: PathId, entry_id: PathId, admin=Depends(require_pricing_admin)
+):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            UPDATE driver_commission_ledger
+            SET paid_at = clock_timestamp(), recorded_paid_by = %s
+            WHERE id = %s AND driver_user_id = %s AND commission_paisa > 0 AND paid_at IS NULL
+            RETURNING id, paid_at
+            """,
+            (admin["user_id"], entry_id, driver_id),
+        )
+        entry = cur.fetchone()
+        if entry is None:
+            cur.execute(
+                """
+                SELECT id, paid_at FROM driver_commission_ledger
+                WHERE id = %s AND driver_user_id = %s AND paid_at IS NOT NULL
+                """,
+                (entry_id, driver_id),
+            )
+            entry = cur.fetchone()
+        if entry is None:
+            raise HTTPException(404, "Driver commission entry not found")
+        return entry

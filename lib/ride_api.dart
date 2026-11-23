@@ -220,6 +220,22 @@ class RideApi {
         as Map<String, dynamic>;
   }
 
+  Future<List<Map<String, dynamic>>> unpaidDriverCommission(
+    int driverId,
+  ) async {
+    final result = await _send(
+      '/admin/pricing/drivers/$driverId/unpaid-commission',
+    ) as Map<String, dynamic>;
+    return (result['entries'] as List).cast<Map<String, dynamic>>();
+  }
+
+  Future<void> recordDriverCommissionPayment(int driverId, int entryId) async {
+    await _send(
+      '/admin/pricing/drivers/$driverId/commission/$entryId/record-payment',
+      body: const {},
+    );
+  }
+
   Future<Map<String, dynamic>?> pricingRule(
     String mode,
     String vehicle, {
