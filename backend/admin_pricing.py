@@ -7,7 +7,7 @@ from psycopg.types.range import Range
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from auth import can_manage_pricing, connect_db, current_user
-from fares import BookingMode, VehicleType
+from fares import BookingMode, DEFAULT_COMMISSION_BPS, VehicleType
 
 router = APIRouter(prefix="/admin/pricing", tags=["Admin pricing"])
 
@@ -22,6 +22,7 @@ class FareRuleUpdate(BaseModel):
     base_paisa: Nonnegative
     per_kilometer_paisa: Nonnegative
     minimum_paisa: Nonnegative
+    commission_bps: Annotated[int, Field(strict=True, ge=0, le=9999)] = DEFAULT_COMMISSION_BPS
     waiting_paisa_per_minute: Nonnegative | None = None
     fuel_liters_per_100_km: Decimal = Field(ge=0, le=100, decimal_places=4)
     fuel_paisa_per_liter: Nonnegative
@@ -44,7 +45,7 @@ def current_rule(conn, mode, vehicle):
         """
         SELECT rule.id, rule.booking_mode, rule.vehicle_type, rule.effective_from,
                rule.base_paisa, rule.per_kilometer_paisa, rule.minimum_paisa,
-               rule.waiting_paisa_per_minute,
+               rule.waiting_paisa_per_minute, rule.commission_bps,
                cost.fuel_liters_per_100_km, cost.fuel_paisa_per_liter,
                cost.maintenance_paisa_per_km, cost.tyres_paisa_per_km,
                cost.depreciation_paisa_per_km, cost.earnings_paisa_per_hour,
@@ -83,16 +84,20 @@ def create_fare_rule(
         if previous is not None and "waiting_paisa_per_minute" not in body.model_fields_set:
             waiting_rate = previous["waiting_paisa_per_minute"]
 
+        commission_bps = body.commission_bps
+        if previous is not None and "commission_bps" not in body.model_fields_set:
+            commission_bps = previous["commission_bps"]
+
         row = conn.execute(
             """
             INSERT INTO fare_rules
                 (booking_mode, vehicle_type, base_paisa, per_kilometer_paisa,
-                 minimum_paisa, waiting_paisa_per_minute, effective_from)
-            VALUES (%s, %s, %s, %s, %s, %s, clock_timestamp())
+                 minimum_paisa, waiting_paisa_per_minute, commission_bps, effective_from)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, clock_timestamp())
             RETURNING id, effective_from
             """,
             (mode, vehicle, body.base_paisa, body.per_kilometer_paisa, body.minimum_paisa,
-             waiting_rate),
+             waiting_rate, commission_bps),
         ).fetchone()
         conn.execute(
             """

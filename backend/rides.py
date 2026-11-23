@@ -47,6 +47,7 @@ class OfferSelection(BaseModel):
 
 
 class DriverAssent(OfferSelection):
+    expected_commission_bps: int | None = Field(default=None, strict=True, ge=0, le=9999)
     driver_location: RoutePoint
 
 
@@ -68,11 +69,14 @@ def preview_route(body: RoutePreviewRequest, user=Depends(current_user)):
     result = {"distance_meters": distance}
     if body.booking_mode is not None:
         with connect_db() as conn:
-            result["fare"] = estimate_fare(
+            fare = estimate_fare(
                 conn, body.booking_mode, body.vehicle_type, distance, duration,
                 pickup=(body.pickup.latitude, body.pickup.longitude),
                 destination=(body.destination.latitude, body.destination.longitude),
             )
+            if fare is not None:
+                fare.pop("commission_bps")
+            result["fare"] = fare
     return result
 
 
@@ -340,29 +344,41 @@ def list_fare_offers(ride_id: int, user=Depends(current_user)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             ride, role = _negotiation_participant(cur, ride_id, user)
+            agreement = _fare_agreement(cur, ride_id)
+            cur.execute(
+                """
+                SELECT commission_bps FROM fare_rules
+                WHERE booking_mode = %s AND vehicle_type = %s AND effective_from <= now()
+                ORDER BY effective_from DESC LIMIT 1
+                """,
+                (ride["booking_mode"], ride["vehicle_type"]),
+            )
+            rate = cur.fetchone()
+            commission_bps = rate["commission_bps"] if rate else None
             cur.execute(
                 """
                 SELECT offer.id, offer.offered_by, offer.amount_paisa, offer.created_at,
-                       assent.offer_id IS NOT NULL AS driver_assented
+                       COALESCE(assent.commission_bps = %s OR (offer.id = %s), FALSE) AS driver_assented
                 FROM ride_fare_offers AS offer
                 LEFT JOIN ride_driver_assents AS assent ON assent.offer_id = offer.id
                 WHERE offer.ride_id = %s
                 ORDER BY id
                 """,
-                (ride_id,),
+                (commission_bps, agreement["offer_id"] if agreement else None, ride_id),
             )
             offers = cur.fetchall()
-            if role == "driver":
+            if role == "driver" and agreement is None and commission_bps is not None:
                 for offer in offers:
                     amount = offer["amount_paisa"]
-                    offer["driver_after_commission_paisa"] = amount - transport_commission(amount)
+                    offer["driver_after_commission_paisa"] = amount - transport_commission(amount, commission_bps)
             # A driver outside the conversation only sees the opening offer.
             if role == "driver" and ride["driver_user_id"] is None:
                 offers = offers[:1]
             return {
                 "expires_at": ride["expires_at"],
                 "offers": offers,
-                "agreement": _fare_agreement(cur, ride_id),
+                "agreement": agreement,
+                "commission_bps": commission_bps if agreement is None else None,
             }
 
 
@@ -475,7 +491,10 @@ def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approv
             raise HTTPException(403, "A driver must assent to the offer")
         offer = _require_current_offer(cur, ride, ride_id, body.offer_id)
         _require_eligible_driver(cur, user["user_id"], ride["vehicle_type"])
-        _check_negotiated_fare(conn, ride, offer, trip, approach)
+        fare = _check_negotiated_fare(conn, ride, offer, trip, approach)
+        commission_bps = fare["commission_bps"]
+        if body.expected_commission_bps is not None and body.expected_commission_bps != commission_bps:
+            raise HTTPException(409, "Commission changed. Refresh the fare before agreeing.")
         if ride["driver_user_id"] is None:
             cur.execute(
                 "UPDATE ride_negotiations SET driver_user_id = %s WHERE ride_id = %s",
@@ -484,16 +503,17 @@ def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approv
         cur.execute(
             """
             INSERT INTO ride_driver_assents
-                (offer_id, trip_meters, trip_seconds, pickup_meters, pickup_seconds)
-            VALUES (%s, %s, %s, %s, %s)
+                (offer_id, trip_meters, trip_seconds, pickup_meters, pickup_seconds, commission_bps)
+            VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT (offer_id) DO UPDATE SET
                 trip_meters = EXCLUDED.trip_meters, trip_seconds = EXCLUDED.trip_seconds,
                 pickup_meters = EXCLUDED.pickup_meters, pickup_seconds = EXCLUDED.pickup_seconds,
+                commission_bps = EXCLUDED.commission_bps,
                 accepted_at = clock_timestamp()
             """,
-            (body.offer_id, *trip, *approach),
+            (body.offer_id, *trip, *approach, commission_bps),
         )
-        commission = transport_commission(offer["amount_paisa"])
+        commission = transport_commission(offer["amount_paisa"], commission_bps)
         return {
             "offer_id": body.offer_id,
             "amount_paisa": offer["amount_paisa"],
@@ -520,7 +540,7 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
             offer = _require_current_offer(cur, ride, ride_id, body.offer_id)
             cur.execute(
                 """
-                SELECT trip_meters, trip_seconds, pickup_meters, pickup_seconds
+                SELECT trip_meters, trip_seconds, pickup_meters, pickup_seconds, commission_bps
                 FROM ride_driver_assents WHERE offer_id = %s
                 """,
                 (body.offer_id,),
@@ -535,6 +555,8 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
                 (assent["trip_meters"], assent["trip_seconds"]),
                 (assent["pickup_meters"], assent["pickup_seconds"]),
             )
+            if assent["commission_bps"] != fare["commission_bps"]:
+                raise HTTPException(409, "Commission changed. Driver assent is required again.")
             cur.execute(
                 """
                 INSERT INTO ride_fare_agreements
@@ -544,7 +566,8 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
                 RETURNING offer_id, amount_paisa, commission_paisa, locked_at
                 """,
                 (ride_id, body.offer_id, offer["amount_paisa"],
-                 fare["minimum_sustainable_paisa"], transport_commission(offer["amount_paisa"]),
+                 fare["minimum_sustainable_paisa"],
+                 transport_commission(offer["amount_paisa"], fare["commission_bps"]),
                  fare["rule_id"], fare.get("return_rule_id")),
             )
             agreement = cur.fetchone()

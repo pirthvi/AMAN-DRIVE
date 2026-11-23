@@ -7,19 +7,19 @@ VehicleType = Literal[
 ]
 
 
-COMMISSION_RATE = Decimal("0.10")
+DEFAULT_COMMISSION_BPS = 1000
 
 
-def transport_commission(agreed_fare_paisa):
-    commission = Decimal(agreed_fare_paisa) * COMMISSION_RATE
+def transport_commission(agreed_fare_paisa, commission_bps=DEFAULT_COMMISSION_BPS):
+    commission = Decimal(agreed_fare_paisa) * commission_bps / 10000
     return int(commission.to_integral_value(rounding=ROUND_HALF_UP))
 
 
-def sustainable_fare(required_driver_paisa):
-    gross = required_driver_paisa / (1 - COMMISSION_RATE)
+def sustainable_fare(required_driver_paisa, commission_bps=DEFAULT_COMMISSION_BPS):
+    gross = Decimal(required_driver_paisa) * 10000 / (10000 - commission_bps)
     floor = int(gross.to_integral_value(rounding=ROUND_CEILING))
     # Commission is rounded separately, so verify the actual net in paisa.
-    if floor - transport_commission(floor) < required_driver_paisa:
+    if floor - transport_commission(floor, commission_bps) < required_driver_paisa:
         floor += 1
     return floor
 
@@ -55,13 +55,13 @@ def estimate_fare(
 
     rule = conn.execute(
         """
-        SELECT rule.id, rule.base_paisa, rule.per_kilometer_paisa, rule.minimum_paisa,
+        SELECT rule.id, rule.base_paisa, rule.per_kilometer_paisa, rule.minimum_paisa, rule.commission_bps,
                cost.fuel_liters_per_100_km, cost.fuel_paisa_per_liter,
                cost.maintenance_paisa_per_km, cost.tyres_paisa_per_km,
                cost.depreciation_paisa_per_km, cost.earnings_paisa_per_hour,
                cost.pickup_allowance_meters, cost.pickup_allowance_seconds
         FROM (
-            SELECT id, base_paisa, per_kilometer_paisa, minimum_paisa
+            SELECT id, base_paisa, per_kilometer_paisa, minimum_paisa, commission_bps
             FROM fare_rules
             WHERE booking_mode = %s AND vehicle_type = %s
               AND effective_from <= NOW()
@@ -75,7 +75,7 @@ def estimate_fare(
     if rule is None:
         return None
 
-    (rule_id, base, per_kilometer, minimum, fuel_liters, fuel_price,
+    (rule_id, base, per_kilometer, minimum, commission_bps, fuel_liters, fuel_price,
      maintenance, tyres, depreciation, hourly_earnings, pickup_meters,
      pickup_seconds) = rule
     if driver_pickup is not None:
@@ -98,14 +98,15 @@ def estimate_fare(
         covered_hours += Decimal(empty_seconds) * expected_share / 3600
     running_cost = fuel_liters * fuel_price / 100 + maintenance + tyres + depreciation
     required = covered_kilometers * running_cost + covered_hours * hourly_earnings
-    floor = sustainable_fare(required)
+    floor = sustainable_fare(required, commission_bps)
     fare = max(Decimal(minimum), base + kilometers * per_kilometer)
     amount = max(floor, int(fare.to_integral_value(rounding=ROUND_HALF_UP)))
-    commission = transport_commission(amount)
+    commission = transport_commission(amount, commission_bps)
     result = {
         "currency": "PKR",
         "amount_paisa": amount,
         "rule_id": rule_id,
+        "commission_bps": commission_bps,
         "minimum_sustainable_paisa": floor,
         "commission_paisa": commission,
         "driver_after_commission_paisa": amount - commission,

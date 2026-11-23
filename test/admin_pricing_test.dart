@@ -115,6 +115,13 @@ void main() {
     final base = find.widgetWithText(TextFormField, 'Base fare (PKR)');
     expect(find.text('125.50'), findsOneWidget);
     await tester.enterText(base, '151.09');
+    final commission = find.widgetWithText(
+      TextFormField,
+      'Platform commission (%)',
+    );
+    await tester.ensureVisible(commission);
+    expect(find.text('10.00'), findsOneWidget);
+    await tester.enterText(commission, '12.35');
     final waiting = find.widgetWithText(
       TextFormField,
       'Waiting rate per minute (PKR)',
@@ -132,6 +139,7 @@ void main() {
     await tester.tap(find.text('Apply rates'));
     await tester.pumpAndSettle();
 
+    expect(api.saved?['commission_bps'], 1235);
     expect(api.saved?['waiting_paisa_per_minute'], 1250);
     expect(api.saved?['expected_rule_id'], 4);
     expect(api.saved?['base_paisa'], 15109);

@@ -105,12 +105,14 @@ class RideApi {
     int id,
     int offerId,
     double latitude,
-    double longitude,
-  ) async {
+    double longitude, {
+    int? expectedCommissionBps,
+  }) async {
     await _send(
       '/rides/$id/offers/driver-assent',
       body: {
         'offer_id': offerId,
+        'expected_commission_bps': ?expectedCommissionBps,
         'driver_location': {'latitude': latitude, 'longitude': longitude},
       },
     );

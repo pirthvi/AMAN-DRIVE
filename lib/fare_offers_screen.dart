@@ -68,7 +68,7 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
     }
   }
 
-  Future<void> _assent(int offerId) async {
+  Future<void> _assent(int offerId, int? commissionBps) async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw Exception('Turn on GPS to agree to this fare.');
     }
@@ -92,6 +92,7 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
       offerId,
       position.latitude,
       position.longitude,
+      expectedCommissionBps: commissionBps,
     );
   }
 
@@ -163,7 +164,11 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
                   ),
                 if (widget.driver && !agreed)
                   FilledButton(
-                    onPressed: _busy ? null : () => _submit(() => _assent(id)),
+                    onPressed: _busy
+                        ? null
+                        : () => _submit(
+                            () => _assent(id, result['commission_bps'] as int?),
+                          ),
                     child: const Text('Agree to fare'),
                   ),
                 if (!widget.driver && agreed)
