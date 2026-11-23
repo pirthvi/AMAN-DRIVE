@@ -12,6 +12,8 @@ class _RideApi extends RideApi {
 
   bool driverAssented = false;
   bool collectsQuotes = false;
+  int availableQuotes = 5;
+  int offerReads = 0;
   int? chosenQuote;
 
   @override
@@ -58,28 +60,31 @@ class _RideApi extends RideApi {
   }
 
   @override
-  Future<Map<String, dynamic>> fareOffers(int id) async => {
-    'expires_at': DateTime.now()
-        .add(const Duration(minutes: 10))
-        .toIso8601String(),
-    'collecting_quotes': collectsQuotes && chosenQuote == null,
-    'quotes': [
-      for (var i = 1; i <= 5; i++)
-        {'id': i, 'amount_paisa': 100000 + i * 10000},
-    ],
-    'agreement': null,
-    'can_skip': !skipped,
-    'can_reject': canRejectOffer && rejectedBy == null,
-    'rejected_by': rejectedBy,
-    'offers': [
-      {
-        'id': 17,
-        'amount_paisa': 150000,
-        'offered_by': 'driver',
-        'driver_assented': driverAssented,
-      },
-    ],
-  };
+  Future<Map<String, dynamic>> fareOffers(int id) async {
+    offerReads++;
+    return {
+      'expires_at': DateTime.now()
+          .add(const Duration(minutes: 10))
+          .toIso8601String(),
+      'collecting_quotes': collectsQuotes && chosenQuote == null,
+      'quotes': [
+        for (var i = 1; i <= availableQuotes; i++)
+          {'id': i, 'amount_paisa': 100000 + i * 10000},
+      ],
+      'agreement': null,
+      'can_skip': !skipped,
+      'can_reject': canRejectOffer && rejectedBy == null,
+      'rejected_by': rejectedBy,
+      'offers': [
+        {
+          'id': 17,
+          'amount_paisa': 150000,
+          'offered_by': 'driver',
+          'driver_assented': driverAssented,
+        },
+      ],
+    };
+  }
 
   @override
   Future<void> lockFare(int id, int offerId) async {
@@ -132,6 +137,31 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Open offers refresh automatically and stop after leaving', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final api = _RideApi()
+      ..collectsQuotes = true
+      ..availableQuotes = 0;
+    await tester.pumpWidget(
+      MaterialApp(home: FareOffersScreen(api: api, rideId: 1, driver: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Driver offers (0/5)'), findsOneWidget);
+    final before = api.offerReads;
+
+    api.availableQuotes = 2;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(api.offerReads, before + 1);
+    expect(find.text('Driver offers (2/5)'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
+    expect(api.offerReads, before + 1);
+  });
+
   testWidgets('Customer chooses a driver from five separate offers', (
     tester,
   ) async {
