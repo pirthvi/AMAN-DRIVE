@@ -343,12 +343,18 @@ def list_account_deletion_requests(user=Depends(current_user)):
                 SELECT request.user_id, request.requested_at,
                     EXISTS (
                         SELECT 1 FROM rides
-                        WHERE (
+                        WHERE ((
                             customer_user_id = request.user_id
                             AND status IN ('requested', 'accepted', 'in_progress')
                         ) OR (
                             driver_user_id = request.user_id
                             AND status IN ('accepted', 'in_progress')
+                        ))
+                        AND NOT EXISTS (
+                            SELECT 1 FROM ride_negotiations AS negotiation
+                            WHERE negotiation.ride_id = rides.id
+                              AND rides.status = 'requested'
+                              AND negotiation.expires_at <= clock_timestamp()
                         )
                     ) AS has_active_ride
                 FROM account_deletion_requests AS request
@@ -400,6 +406,12 @@ def complete_account_deletion(user_id: int, user=Depends(current_user)):
             SELECT 1 FROM rides
             WHERE (customer_user_id = %s OR driver_user_id = %s)
               AND status IN ('requested', 'accepted', 'in_progress')
+              AND NOT EXISTS (
+                  SELECT 1 FROM ride_negotiations AS negotiation
+                  WHERE negotiation.ride_id = rides.id
+                    AND rides.status = 'requested'
+                    AND negotiation.expires_at <= clock_timestamp()
+              )
             LIMIT 1
             """,
             (user_id, user_id),
@@ -430,6 +442,11 @@ def complete_account_deletion(user_id: int, user=Depends(current_user)):
             (user_id, user_id, user_id, user_id),
         )
         conn.execute("DELETE FROM otp_challenges WHERE phone = %s", (account[0],))
+        conn.execute(
+            "UPDATE ride_negotiations SET expires_at = LEAST(expires_at, clock_timestamp()) "
+            "WHERE driver_user_id = %s",
+            (user_id,),
+        )
         conn.execute("DELETE FROM auth_sessions WHERE user_id = %s", (user_id,))
         conn.execute("DELETE FROM driver_profiles WHERE user_id = %s", (user_id,))
         conn.execute("DELETE FROM user_roles WHERE user_id = %s", (user_id,))
