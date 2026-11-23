@@ -5,8 +5,10 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from auth import connect_db, current_user, require_approved_driver
@@ -586,6 +588,129 @@ def list_driver_commission(
     }
 
 
+class WaitingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    minutes: int = Field(strict=True, ge=1, le=1440)
+
+
+class WaitingDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "declined"]
+
+
+WAITING_COLUMNS = """
+    minutes, rate_paisa_per_minute, amount_paisa, status, requested_at, resolved_at
+"""
+
+
+def _waiting_ride(cur, ride_id, user, *, lock=False):
+    statement = """
+        SELECT ride.status, ride.customer_user_id, ride.driver_user_id,
+               agreement.amount_paisa AS fare_paisa, rule.waiting_paisa_per_minute
+        FROM rides AS ride
+        LEFT JOIN ride_fare_agreements AS agreement ON agreement.ride_id = ride.id
+        LEFT JOIN fare_rules AS rule ON rule.id = agreement.fare_rule_id
+        WHERE ride.id = %s
+          AND ((%s AND ride.customer_user_id = %s) OR (%s AND ride.driver_user_id = %s))
+    """
+    if lock:
+        statement += " FOR UPDATE OF ride"
+    uid = user["user_id"]
+    roles = user["roles"]
+    approved_driver = "driver" in roles and user["driver_approval"] == "approved"
+    cur.execute(statement, (ride_id, "customer" in roles, uid, approved_driver, uid))
+    ride = cur.fetchone()
+    if ride is None:
+        raise HTTPException(404, "Ride not found")
+    return ride
+
+
+def _waiting_request(cur, ride_id):
+    cur.execute(
+        "SELECT " + WAITING_COLUMNS + " FROM ride_waiting_requests WHERE ride_id = %s",
+        (ride_id,),
+    )
+    return cur.fetchone()
+
+
+@router.get("/{ride_id}/waiting")
+def get_waiting_charge(ride_id: int, user=Depends(current_user)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        ride = _waiting_ride(cur, ride_id, user)
+        request = _waiting_request(cur, ride_id)
+        approved = request["amount_paisa"] if request and request["status"] == "approved" else 0
+        fare = ride["fare_paisa"]
+        return {
+            "request": request,
+            "fare_paisa": fare,
+            "total_paisa": fare + approved if fare is not None else None,
+            "can_request": (
+                ride["driver_user_id"] == user["user_id"] and ride["status"] == "in_progress"
+                and bool(ride["waiting_paisa_per_minute"]) and request is None
+                and ride["customer_user_id"] is not None
+            ),
+        }
+
+
+@router.post("/{ride_id}/waiting")
+def request_waiting_charge(
+    ride_id: int, body: WaitingRequest, user=Depends(require_approved_driver),
+):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ride = _waiting_ride(cur, ride_id, user, lock=True)
+        if ride["driver_user_id"] != user["user_id"]:
+            raise HTTPException(403, "Only the assigned driver can request waiting charges")
+
+        request = _waiting_request(cur, ride_id)
+        if request is not None:
+            if request["minutes"] == body.minutes:
+                return request
+            raise HTTPException(409, "A waiting request already exists for this ride")
+
+        rate = ride["waiting_paisa_per_minute"]
+        if ride["status"] != "in_progress" or not rate or ride["customer_user_id"] is None:
+            raise HTTPException(409, "Waiting charges are unavailable for this ride")
+
+        cur.execute(
+            """
+            INSERT INTO ride_waiting_requests (ride_id, minutes, rate_paisa_per_minute)
+            VALUES (%s, %s, %s)
+            RETURNING
+            """ + WAITING_COLUMNS,
+            (ride_id, body.minutes, rate),
+        )
+        return cur.fetchone()
+
+
+@router.post("/{ride_id}/waiting/decision")
+def decide_waiting_charge(ride_id: int, body: WaitingDecision, user=Depends(current_user)):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ride = _waiting_ride(cur, ride_id, user, lock=True)
+        if ride["customer_user_id"] != user["user_id"] or "customer" not in user["roles"]:
+            raise HTTPException(403, "Only the ride customer can decide waiting charges")
+        request = _waiting_request(cur, ride_id)
+        if request is None:
+            raise HTTPException(404, "Waiting request not found")
+        if request["status"] == body.decision:
+            return request
+        if ride["status"] != "in_progress" or request["status"] != "pending":
+            raise HTTPException(409, "This waiting request is closed")
+
+        cur.execute(
+            """
+            UPDATE ride_waiting_requests
+            SET status = %s, resolved_at = clock_timestamp()
+            WHERE ride_id = %s
+            RETURNING
+            """ + WAITING_COLUMNS,
+            (body.decision, ride_id),
+        )
+        return cur.fetchone()
+
+
 @router.get("/{ride_id}")
 def get_ride(ride_id: int, user=Depends(current_user)):
     roles = user.get("roles", [])
@@ -651,6 +776,14 @@ def advance_ride(ride_id, driver_id, previous, target):
                 (target, target, ride_id),
             )
             if target == "completed":
+                cur.execute(
+                    """
+                    UPDATE ride_waiting_requests
+                    SET status = 'expired', resolved_at = clock_timestamp()
+                    WHERE ride_id = %s AND status = 'pending'
+                    """,
+                    (ride_id,),
+                )
                 cur.execute(
                     """
                     INSERT INTO driver_commission_ledger
