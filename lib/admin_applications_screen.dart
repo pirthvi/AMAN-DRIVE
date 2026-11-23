@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'admin_account_deletion_screen.dart';
 import 'admin_application_review_screen.dart';
 import 'admin_driver_api.dart';
 
@@ -46,6 +47,15 @@ class _AdminApplicationsScreenState extends State<AdminApplicationsScreen> {
       appBar: AppBar(
         title: const Text('Pending driver applications'),
         actions: [
+          IconButton(
+            tooltip: 'Account deletion requests',
+            icon: const Icon(Icons.manage_accounts_outlined),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => AdminAccountDeletionScreen(api: _api),
+              ),
+            ),
+          ),
           IconButton(
             onPressed: _refresh,
             tooltip: 'Refresh applications',

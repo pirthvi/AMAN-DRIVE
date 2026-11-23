@@ -14,6 +14,11 @@ class AdminDriverApi {
     return (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
   }
 
+  Future<List<Map<String, dynamic>>> listDeletionRequests() async {
+    final response = await _send('/auth/admin/account-deletion-requests');
+    return (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
+  }
+
   Future<Map<String, dynamic>> application(int driverId) async {
     final response = await _send('/admin/drivers/$driverId/application');
     return jsonDecode(response.body) as Map<String, dynamic>;

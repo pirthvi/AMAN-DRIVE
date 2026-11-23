@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 
 import psycopg
 from fastapi import APIRouter, HTTPException
+from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -329,6 +330,22 @@ def current_user(
 def request_account_deletion(user=Depends(current_user)):
     with connect_db() as conn:
         return _record_deletion_request(conn, user["user_id"])
+
+
+@router.get("/admin/account-deletion-requests")
+def list_account_deletion_requests(user=Depends(current_user)):
+    if not can_review_drivers(user["user_id"]):
+        raise HTTPException(403, "Admin access required")
+    with connect_db() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT user_id, requested_at
+                FROM account_deletion_requests
+                ORDER BY requested_at, user_id
+                """
+            )
+            return cur.fetchall()
 
 
 def _record_deletion_request(conn, user_id):
