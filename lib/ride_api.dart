@@ -32,6 +32,19 @@ class RideApi {
     );
   }
 
+  Future<({List<Map<String, dynamic>> quotes, int? nextBeforeId})>
+  driverQuotes({int? beforeId}) async {
+    final data = await _send(
+      beforeId == null
+          ? '/rides/driver-quotes'
+          : '/rides/driver-quotes?before_id=$beforeId',
+    ) as Map<String, dynamic>;
+    return (
+      quotes: (data['quotes'] as List).cast<Map<String, dynamic>>(),
+      nextBeforeId: data['next_before_id'] as int?,
+    );
+  }
+
   Future<Map<String, dynamic>> getRide(int id) async {
     return await _send('/rides/$id') as Map<String, dynamic>;
   }

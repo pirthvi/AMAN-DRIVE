@@ -10,6 +10,25 @@ class _RideApi extends RideApi {
   final rides = <Map<String, dynamic>>[];
   int deletionRequests = 0;
 
+  final quoteCursors = <int?>[];
+
+  @override
+  Future<({List<Map<String, dynamic>> quotes, int? nextBeforeId})>
+  driverQuotes({int? beforeId}) async {
+    quoteCursors.add(beforeId);
+    return (
+      quotes: [
+        {
+          'id': beforeId == null ? 42 : 18,
+          'ride_id': beforeId == null ? 8 : 2,
+          'amount_paisa': 150000,
+          'outcome': beforeId == null ? 'pending' : 'not_selected',
+        },
+      ],
+      nextBeforeId: beforeId == null ? 42 : null,
+    );
+  }
+
   bool driverAssented = false;
   bool collectsQuotes = false;
   int availableQuotes = 5;
@@ -140,6 +159,29 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Driver can reopen offers from their private history', (
+    tester,
+  ) async {
+    final api = _RideApi();
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: true)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My fare offers'));
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting for customer selection'), findsOneWidget);
+    final latest = find.text('Ride #8 · PKR 1500.00');
+    expect(latest, findsOneWidget);
+    await tester.tap(find.text('Load older offers'));
+    await tester.pumpAndSettle();
+    expect(find.text('Customer chose another driver'), findsOneWidget);
+    expect(api.quoteCursors, [null, 42]);
+    await tester.tap(latest);
+    await tester.pumpAndSettle();
+    expect(find.text('Fare offers'), findsOneWidget);
+    expect(api.offerReads, 1);
+  });
+
   testWidgets('Driver sees choice outcome and their own quote', (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final api = _RideApi();

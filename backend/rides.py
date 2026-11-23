@@ -786,6 +786,42 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
         raise HTTPException(409, "The driver already has an active ride") from None
 
 
+@router.get("/driver-quotes")
+def list_driver_quotes(
+    before_id: int | None = Query(default=None, gt=0, le=9223372036854775807),
+    limit: int = Query(default=50, ge=1, le=100),
+    user=Depends(require_approved_driver),
+):
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT quote.id, quote.ride_id, quote.amount_paisa,
+                CASE
+                    WHEN negotiation.driver_user_id <> quote.driver_user_id THEN 'not_selected'
+                    WHEN negotiation.driver_user_id = quote.driver_user_id
+                         AND ride.status IN ('accepted', 'in_progress', 'completed') THEN ride.status
+                    WHEN ride.status <> 'requested' OR negotiation.expires_at <= statement_timestamp()
+                        THEN 'closed'
+                    WHEN negotiation.driver_user_id = quote.driver_user_id THEN 'selected'
+                    ELSE 'pending'
+                END AS outcome
+            FROM ride_driver_quotes AS quote
+            JOIN ride_negotiations AS negotiation ON negotiation.ride_id = quote.ride_id
+            JOIN rides AS ride ON ride.id = quote.ride_id
+            WHERE quote.driver_user_id = %s AND quote.id <= %s
+            ORDER BY quote.id DESC
+            LIMIT %s
+            """,
+            (user["user_id"], 9223372036854775807 if before_id is None else before_id - 1,
+             limit + 1),
+        )
+        quotes = cur.fetchall()
+    return {
+        "quotes": quotes[:limit],
+        "next_before_id": quotes[limit - 1]["id"] if len(quotes) > limit else None,
+    }
+
+
 @router.get("/driver-commission")
 def list_driver_commission(
     before_id: int | None = Query(default=None, gt=0, le=9223372036854775807),
