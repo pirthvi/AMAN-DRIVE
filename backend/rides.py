@@ -132,8 +132,27 @@ def list_own_rides(user=Depends(current_user)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "SELECT " + COLUMNS + """,
-                       EXISTS (SELECT 1 FROM ride_negotiations WHERE ride_id = rides.id) AS negotiated
+                       COALESCE(summary.negotiated, FALSE) AS negotiated,
+                       summary.fare_state, summary.driver_quote_count
                 FROM rides
+                LEFT JOIN LATERAL (
+                    SELECT TRUE AS negotiated,
+                           CASE
+                               WHEN negotiation.rejected_by IS NOT NULL THEN 'rejected'
+                               WHEN rides.status = 'cancelled'
+                                 OR (rides.status = 'requested'
+                                     AND negotiation.expires_at <= statement_timestamp()) THEN 'expired'
+                               WHEN rides.status <> 'requested' THEN NULL
+                               WHEN negotiation.driver_user_id IS NOT NULL THEN 'negotiating'
+                               WHEN negotiation.multi_offer THEN 'collecting'
+                           END AS fare_state,
+                           CASE WHEN negotiation.multi_offer THEN (
+                               SELECT count(*) FROM ride_driver_quotes AS quote
+                               WHERE quote.ride_id = rides.id
+                           ) END AS driver_quote_count
+                    FROM ride_negotiations AS negotiation
+                    WHERE negotiation.ride_id = rides.id
+                ) AS summary ON TRUE
                 WHERE customer_user_id = %s
                 ORDER BY created_at DESC, id DESC
                 """,

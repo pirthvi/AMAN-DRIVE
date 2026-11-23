@@ -474,6 +474,16 @@ class _RideScreenState extends State<RideScreen> {
     }
   }
 
+  String _rideStatus(Map<String, dynamic> ride) {
+    return switch (ride['fare_state']) {
+      'collecting' => 'Driver offers (${ride['driver_quote_count'] ?? 0}/5)',
+      'negotiating' => 'Fare confirmation pending',
+      'rejected' => 'Fare offer rejected',
+      'expired' => 'Fare offers expired',
+      _ => (ride['status'] as String).replaceAll('_', ' '),
+    };
+  }
+
   Widget _rideList(
     Future<List<Map<String, dynamic>>> future, {
     required String emptyMessage,
@@ -501,7 +511,7 @@ class _RideScreenState extends State<RideScreen> {
                     [
                       ?bookingModes[ride['booking_mode']],
                       ?bookingVehicles[ride['vehicle_type']],
-                      (ride['status'] as String).replaceAll('_', ' '),
+                      _rideStatus(ride),
                     ].join(' · '),
                   ),
                   trailing: ride['negotiated'] == true

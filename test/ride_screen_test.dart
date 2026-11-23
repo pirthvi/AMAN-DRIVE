@@ -159,6 +159,38 @@ class _RideApi extends RideApi {
 }
 
 void main() {
+  testWidgets('Customer ride list shows quote count and confirmation status', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = _RideApi();
+    final ride = <String, dynamic>{
+      'id': 1,
+      'pickup': 'A',
+      'dropoff': 'B',
+      'status': 'requested',
+      'negotiated': true,
+      'fare_state': 'collecting',
+      'driver_quote_count': 3,
+    };
+    api.rides.add(ride);
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Driver offers (3/5)'), findsOneWidget);
+    expect(find.text('Fare offers'), findsOneWidget);
+
+    ride['fare_state'] = 'negotiating';
+    await tester.tap(find.byTooltip('Refresh rides'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fare confirmation pending'), findsOneWidget);
+    expect(find.text('Driver offers (3/5)'), findsNothing);
+  });
+
   testWidgets('Driver can reopen offers from their private history', (
     tester,
   ) async {
