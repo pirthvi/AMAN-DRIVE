@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from psycopg.errors import UniqueViolation
@@ -8,12 +10,16 @@ router = APIRouter(prefix="/rides", tags=["rides"])
 
 COLUMNS = """
 id, customer_user_id, driver_user_id,
-pickup, dropoff, status, created_at, accepted_at
+pickup, dropoff, status, created_at, accepted_at, booking_mode, vehicle_type
 """
 
 class RideRequest(BaseModel):
     pickup: str = Field(min_length=1, max_length=500)
     dropoff: str = Field(min_length=1, max_length=500)
+    booking_mode: Literal["local_city", "city_to_city"] | None = None
+    vehicle_type: Literal[
+        "bike", "rickshaw", "non_ac_car", "ac_car", "loader_rickshaw", "shehzore"
+    ] | None = None
 
 @router.get("/mine")
 def list_own_rides(user=Depends(current_user)):
@@ -39,14 +45,18 @@ def list_available_rides(user=Depends(require_approved_driver)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, pickup, dropoff, status, created_at
+                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type
                 FROM rides
                 WHERE status = 'requested'
                   AND driver_user_id IS NULL
                   AND customer_user_id <> %s
+                  AND (vehicle_type IS NULL OR vehicle_type = (
+                      SELECT details ->> 'vehicle_type'
+                      FROM driver_applications WHERE user_id = %s
+                  ))
                 ORDER BY created_at ASC, id ASC
                 """,
-                (user["user_id"],),
+                (user["user_id"], user["user_id"]),
             )
             return cur.fetchall()
 
@@ -57,7 +67,7 @@ def list_assigned_rides(user=Depends(require_approved_driver)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, pickup, dropoff, status, created_at, accepted_at
+                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type, accepted_at
                 FROM rides
                 WHERE driver_user_id = %s
                 ORDER BY accepted_at DESC NULLS LAST, id DESC
@@ -77,16 +87,19 @@ def create_ride(body: RideRequest, user=Depends(current_user)):
     if not pickup or not dropoff:
         raise HTTPException(422, "Pickup and dropoff required")
 
+    if (body.booking_mode is None) != (body.vehicle_type is None):
+        raise HTTPException(422, "Choose both booking mode and vehicle type")
+
     try:
         with connect_db() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
                     INSERT INTO rides
-                        (customer_user_id, pickup, dropoff)
-                    VALUES (%s, %s, %s)
+                        (customer_user_id, pickup, dropoff, booking_mode, vehicle_type)
+                    VALUES (%s, %s, %s, %s, %s)
                     RETURNING """ + COLUMNS,
-                    (user["user_id"], pickup, dropoff),
+                    (user["user_id"], pickup, dropoff, body.booking_mode, body.vehicle_type),
                 )
                 ride = cur.fetchone()
     except UniqueViolation:
@@ -113,8 +126,12 @@ def accept_ride(
                       AND status = 'requested'
                       AND driver_user_id IS NULL
                       AND customer_user_id <> %s
+                      AND (vehicle_type IS NULL OR vehicle_type = (
+                          SELECT details ->> 'vehicle_type'
+                          FROM driver_applications WHERE user_id = %s
+                      ))
                     RETURNING """ + COLUMNS,
-                    (user["user_id"], ride_id, user["user_id"]),
+                    (user["user_id"], ride_id, user["user_id"], user["user_id"]),
                 )
                 ride = cur.fetchone()
                 if ride is None:
@@ -136,7 +153,7 @@ def get_ride(ride_id: int, user=Depends(current_user)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, pickup, dropoff, status, created_at, accepted_at, completed_at
+                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type, accepted_at, completed_at
                 FROM rides
                 WHERE id = %s
                   AND ((%s AND customer_user_id = %s)

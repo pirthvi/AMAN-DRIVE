@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'account_menu.dart';
 import 'admin_applications_screen.dart';
+import 'booking_choices.dart';
 import 'ride_api.dart';
 import 'ride_detail_screen.dart';
 
@@ -28,6 +29,9 @@ class _RideScreenState extends State<RideScreen> {
   late Future<List<Map<String, dynamic>>> _rides;
   Future<List<Map<String, dynamic>>>? _assignedRides;
   bool _saving = false;
+  String _mode = 'local_city';
+  String? _vehicle;
+  bool _showVehicleError = false;
 
   @override
   void initState() {
@@ -71,8 +75,18 @@ class _RideScreenState extends State<RideScreen> {
 
   void _request() {
     if (!_form.currentState!.validate()) return;
+    final vehicle = _vehicle;
+    if (vehicle == null) {
+      setState(() => _showVehicleError = true);
+      return;
+    }
     _save(() async {
-      await widget.api.request(_pickup.text.trim(), _dropoff.text.trim());
+      await widget.api.bookRide(
+        pickup: _pickup.text.trim(),
+        dropoff: _dropoff.text.trim(),
+        mode: _mode,
+        vehicle: vehicle,
+      );
       if (mounted) {
         _pickup.clear();
         _dropoff.clear();
@@ -125,8 +139,60 @@ class _RideScreenState extends State<RideScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _locationField(_pickup, 'Pickup'),
-                    _locationField(_dropoff, 'Drop-off'),
+                    SegmentedButton<String>(
+                      segments: [
+                        for (final mode in bookingModes.entries)
+                          ButtonSegment(
+                            value: mode.key,
+                            label: Text(mode.value),
+                          ),
+                      ],
+                      selected: {_mode},
+                      onSelectionChanged: _saving
+                          ? null
+                          : (selection) => setState(() {
+                              _mode = selection.single;
+                              _vehicle = null;
+                              _showVehicleError = false;
+                              _form.currentState!.reset();
+                              _pickup.clear();
+                              _dropoff.clear();
+                            }),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Choose a vehicle',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    VehicleChoices(
+                      selected: _vehicle,
+                      onSelected: _saving
+                          ? null
+                          : (value) => setState(() {
+                              _vehicle = value;
+                              _showVehicleError = false;
+                            }),
+                    ),
+                    if (_showVehicleError)
+                      Text(
+                        'Select a vehicle.',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    _locationField(
+                      _pickup,
+                      _mode == 'local_city'
+                          ? 'Pickup'
+                          : 'Pickup address and city',
+                    ),
+                    _locationField(
+                      _dropoff,
+                      _mode == 'local_city'
+                          ? 'Drop-off'
+                          : 'Destination address and city',
+                    ),
                     FilledButton(
                       onPressed: _saving ? null : _request,
                       child: const Text('Request ride'),
@@ -198,7 +264,11 @@ class _RideScreenState extends State<RideScreen> {
                 child: ListTile(
                   title: Text('${ride['pickup']} → ${ride['dropoff']}'),
                   subtitle: Text(
-                    (ride['status'] as String).replaceAll('_', ' '),
+                    [
+                      ?bookingModes[ride['booking_mode']],
+                      ?bookingVehicles[ride['vehicle_type']],
+                      (ride['status'] as String).replaceAll('_', ' '),
+                    ].join(' · '),
                   ),
                   trailing: canAccept
                       ? TextButton(

@@ -35,6 +35,23 @@ class RideApi {
     await _send('/rides', body: {'pickup': pickup, 'dropoff': dropoff});
   }
 
+  Future<void> bookRide({
+    required String pickup,
+    required String dropoff,
+    required String mode,
+    required String vehicle,
+  }) async {
+    await _send(
+      '/rides',
+      body: {
+        'pickup': pickup,
+        'dropoff': dropoff,
+        'booking_mode': mode,
+        'vehicle_type': vehicle,
+      },
+    );
+  }
+
   Future<void> accept(int id) async {
     await _send('/rides/$id/accept', body: const {});
   }
