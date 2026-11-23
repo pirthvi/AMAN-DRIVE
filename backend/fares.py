@@ -48,7 +48,7 @@ def _intercity_return_rule(conn, vehicle_type, pickup, destination):
 
 def estimate_fare(
     conn, booking_mode, vehicle_type, distance_meters, duration_seconds,
-    *, pickup=None, destination=None,
+    *, pickup=None, destination=None, driver_pickup=None,
 ):
     if duration_seconds is None:
         return None
@@ -78,6 +78,10 @@ def estimate_fare(
     (rule_id, base, per_kilometer, minimum, fuel_liters, fuel_price,
      maintenance, tyres, depreciation, hourly_earnings, pickup_meters,
      pickup_seconds) = rule
+    if driver_pickup is not None:
+        actual_meters, actual_seconds = (Decimal(str(value)) for value in driver_pickup)
+        pickup_meters = max(pickup_meters, actual_meters)
+        pickup_seconds = max(pickup_seconds, actual_seconds)
     kilometers = Decimal(str(distance_meters)) / 1000
     covered_kilometers = kilometers + Decimal(pickup_meters) / 1000
     covered_hours = (Decimal(str(duration_seconds)) + pickup_seconds) / 3600

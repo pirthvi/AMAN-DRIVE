@@ -429,6 +429,16 @@ def complete_account_deletion(user_id: int, user=Depends(current_user)):
         )
         conn.execute(
             """
+            UPDATE ride_negotiations AS negotiation
+            SET destination_latitude = NULL, destination_longitude = NULL
+            FROM rides
+            WHERE rides.id = negotiation.ride_id
+              AND (rides.customer_user_id = %s OR rides.driver_user_id = %s)
+            """,
+            (user_id, user_id),
+        )
+        conn.execute(
+            """
             UPDATE rides
             SET customer_user_id = NULLIF(customer_user_id, %s),
                 driver_user_id = NULLIF(driver_user_id, %s),
