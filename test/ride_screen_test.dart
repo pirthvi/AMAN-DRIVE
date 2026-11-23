@@ -38,6 +38,8 @@ class _RideApi extends RideApi {
     required String dropoff,
     required String mode,
     required String vehicle,
+    double? pickupLatitude,
+    double? pickupLongitude,
   }) async {
     await request(pickup, dropoff);
     rides.last.addAll({'booking_mode': mode, 'vehicle_type': vehicle});

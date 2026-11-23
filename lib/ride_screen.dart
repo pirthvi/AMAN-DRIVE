@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'account_menu.dart';
 import 'admin_applications_screen.dart';
 import 'booking_choices.dart';
+import 'pickup_location.dart';
 import 'ride_api.dart';
 import 'ride_detail_screen.dart';
 
@@ -32,6 +33,8 @@ class _RideScreenState extends State<RideScreen> {
   String _mode = 'local_city';
   String? _vehicle;
   bool _showVehicleError = false;
+  PickupPoint? _pickupPoint;
+  int _pickupRevision = 0;
 
   @override
   void initState() {
@@ -86,10 +89,14 @@ class _RideScreenState extends State<RideScreen> {
         dropoff: _dropoff.text.trim(),
         mode: _mode,
         vehicle: vehicle,
+        pickupLatitude: _pickupPoint?.latitude,
+        pickupLongitude: _pickupPoint?.longitude,
       );
       if (mounted) {
         _pickup.clear();
         _dropoff.clear();
+        _pickupPoint = null;
+        _pickupRevision++;
       }
     }, 'Ride requested.');
   }
@@ -157,6 +164,8 @@ class _RideScreenState extends State<RideScreen> {
                               _form.currentState!.reset();
                               _pickup.clear();
                               _dropoff.clear();
+                              _pickupPoint = null;
+                              _pickupRevision++;
                             }),
                     ),
                     const SizedBox(height: 16),
@@ -192,6 +201,13 @@ class _RideScreenState extends State<RideScreen> {
                       _mode == 'local_city'
                           ? 'Drop-off'
                           : 'Destination address and city',
+                    ),
+                    PickupLocation(
+                      key: ValueKey(_pickupRevision),
+                      point: _pickupPoint,
+                      onChanged: _saving
+                          ? null
+                          : (point) => setState(() => _pickupPoint = point),
                     ),
                     FilledButton(
                       onPressed: _saving ? null : _request,

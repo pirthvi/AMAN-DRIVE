@@ -40,6 +40,8 @@ class RideApi {
     required String dropoff,
     required String mode,
     required String vehicle,
+    double? pickupLatitude,
+    double? pickupLongitude,
   }) async {
     await _send(
       '/rides',
@@ -48,6 +50,8 @@ class RideApi {
         'dropoff': dropoff,
         'booking_mode': mode,
         'vehicle_type': vehicle,
+        'pickup_latitude': ?pickupLatitude,
+        'pickup_longitude': ?pickupLongitude,
       },
     );
   }
@@ -65,7 +69,7 @@ class RideApi {
     await _send('/auth/account-deletion-request', body: const {});
   }
 
-  Future<dynamic> _send(String path, {Map<String, String>? body}) async {
+  Future<dynamic> _send(String path, {Map<String, Object>? body}) async {
     final base = AuthApi.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) throw Exception('Server address missing.');
     final uri = Uri.parse('$base$path');

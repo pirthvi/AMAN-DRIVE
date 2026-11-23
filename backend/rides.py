@@ -20,6 +20,8 @@ class RideRequest(BaseModel):
     vehicle_type: Literal[
         "bike", "rickshaw", "non_ac_car", "ac_car", "loader_rickshaw", "shehzore"
     ] | None = None
+    pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
+    pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
 
 @router.get("/mine")
 def list_own_rides(user=Depends(current_user)):
@@ -90,16 +92,21 @@ def create_ride(body: RideRequest, user=Depends(current_user)):
     if (body.booking_mode is None) != (body.vehicle_type is None):
         raise HTTPException(422, "Choose both booking mode and vehicle type")
 
+    if (body.pickup_latitude is None) != (body.pickup_longitude is None):
+        raise HTTPException(422, "Provide both pickup coordinates")
+
     try:
         with connect_db() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
                     INSERT INTO rides
-                        (customer_user_id, pickup, dropoff, booking_mode, vehicle_type)
-                    VALUES (%s, %s, %s, %s, %s)
+                        (customer_user_id, pickup, dropoff, booking_mode, vehicle_type,
+                         pickup_latitude, pickup_longitude)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     RETURNING """ + COLUMNS,
-                    (user["user_id"], pickup, dropoff, body.booking_mode, body.vehicle_type),
+                    (user["user_id"], pickup, dropoff, body.booking_mode, body.vehicle_type,
+                     body.pickup_latitude, body.pickup_longitude),
                 )
                 ride = cur.fetchone()
     except UniqueViolation:
@@ -153,7 +160,8 @@ def get_ride(ride_id: int, user=Depends(current_user)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type, accepted_at, completed_at
+                SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type, accepted_at, completed_at,
+                       pickup_latitude, pickup_longitude
                 FROM rides
                 WHERE id = %s
                   AND ((%s AND customer_user_id = %s)

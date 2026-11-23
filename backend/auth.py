@@ -421,7 +421,9 @@ def complete_account_deletion(user_id: int, user=Depends(current_user)):
             SET customer_user_id = NULLIF(customer_user_id, %s),
                 driver_user_id = NULLIF(driver_user_id, %s),
                 pickup = 'Pickup removed',
-                dropoff = 'Drop-off removed'
+                dropoff = 'Drop-off removed',
+                pickup_latitude = NULL,
+                pickup_longitude = NULL
             WHERE status = 'completed'
               AND (customer_user_id = %s OR driver_user_id = %s)
             """,

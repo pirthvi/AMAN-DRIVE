@@ -80,6 +80,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
             }
             final ride = snapshot.requireData;
             final status = ride['status'] as String;
+            final latitude = ride['pickup_latitude'] as num?;
+            final longitude = ride['pickup_longitude'] as num?;
             return ListView(
               padding: const EdgeInsets.all(24),
               children: [
@@ -87,6 +89,14 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                   title: const Text('Pickup'),
                   subtitle: Text(ride['pickup'] as String),
                 ),
+                if (latitude != null && longitude != null)
+                  ListTile(
+                    title: const Text('GPS pickup'),
+                    subtitle: Text(
+                      '${latitude.toStringAsFixed(5)}, '
+                      '${longitude.toStringAsFixed(5)}',
+                    ),
+                  ),
                 ListTile(
                   title: const Text('Drop-off'),
                   subtitle: Text(ride['dropoff'] as String),
