@@ -78,6 +78,50 @@ Future<Uint8List> readDriverDocument(PlatformFile file) async {
   return data.takeBytes();
 }
 
+typedef DriverApplicationStatus = ({
+  String status,
+  String? rejectionReason,
+  Map<String, dynamic> details,
+  Set<String> uploadedDocumentTypes,
+});
+
+Future<DriverApplicationStatus> fetchDriverApplicationStatus(
+  String token,
+) async {
+  const base = String.fromEnvironment('API_BASE_URL');
+  if (base.trim().isEmpty || token.trim().isEmpty) {
+    throw Exception('Server address or login session missing.');
+  }
+  final url = Uri.parse(
+    '${base.replaceAll(RegExp(r'/+$'), '')}/driver/application',
+  );
+  final response = await http
+      .get(url, headers: {'Authorization': 'Bearer $token'})
+      .timeout(const Duration(seconds: 15));
+  if (response.statusCode != 200) {
+    throw Exception('Status check failed (HTTP ${response.statusCode}).');
+  }
+  final data = jsonDecode(response.body);
+  if (data is! Map<String, dynamic> || data['status'] is! String) {
+    throw Exception('Unexpected application status response.');
+  }
+  final reason = data['rejection_reason'];
+  final details = data['details'];
+  final uploadedDocuments = data['uploaded_documents'];
+  return (
+    status: data['status'] as String,
+    details: details is Map<String, dynamic>
+        ? details
+        : const <String, dynamic>{},
+    uploadedDocumentTypes: uploadedDocuments is List
+        ? uploadedDocuments.whereType<String>().toSet()
+        : const <String>{},
+    rejectionReason: reason is String && reason.trim().isNotEmpty
+        ? reason
+        : null,
+  );
+}
+
 Future<Map<String, dynamic>> submitDriverApplication(
   String token,
   Map<String, dynamic> details,

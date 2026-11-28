@@ -1,4 +1,7 @@
+import 'account_menu.dart';
 import 'driver_document_api.dart';
+import 'ride_api.dart';
+import 'ride_screen.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -29,10 +32,16 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   final _uploading = <String>{};
   final _uploadedFiles = <String, PlatformFile>{};
   final _uploadErrors = <String, String>{};
+  Set<String> _savedDocumentTypes = {};
+
+  bool _hasSavedDocument(String name) =>
+      _savedDocumentTypes.contains(driverDocumentTypes[name]);
 
   String documentStatus(String name) {
     final file = selectedDocuments[name];
-    if (file == null) return 'No file selected';
+    if (file == null) {
+      return _hasSavedDocument(name) ? 'Already uploaded' : 'No file selected';
+    }
     if (_uploading.contains(name)) return '${file.name} | Uploading...';
     final error = _uploadErrors[name];
     if (error != null) return '${file.name} | $error';
@@ -113,6 +122,47 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   bool lifetime = false, licenceBack = false;
   bool extraPages = false, owned = true;
   String vehicle = 'bike';
+
+  Future<DriverApplicationStatus>? _applicationStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    final token = widget.accessToken;
+    if (token != null && token.isNotEmpty) {
+      _applicationStatus = _loadApplication(token);
+    }
+  }
+
+  Future<DriverApplicationStatus> _loadApplication(String token) async {
+    final application = await fetchDriverApplicationStatus(token);
+    if (!mounted ||
+        (application.status != 'draft' && application.status != 'rejected')) {
+      return application;
+    }
+    final details = application.details;
+    for (final field in fields.entries) {
+      final value = details[field.key];
+      field.value.text = value is String ? value : '';
+    }
+    lifetime = details['cnic_lifetime'] == true;
+    licenceBack = details['license_back_has_details'] == true;
+    extraPages = details['registration_has_extra_pages'] == true;
+    owned = details['vehicle_owned_by_driver'] != false;
+    final vehicleType = details['vehicle_type'];
+    vehicle = vehicleType is String && vehicles.containsKey(vehicleType)
+        ? vehicleType
+        : 'bike';
+    _savedDocumentTypes = application.uploadedDocumentTypes;
+    return application;
+  }
+
+  void _retryStatus() {
+    final status = _loadApplication(widget.accessToken!);
+    setState(() {
+      _applicationStatus = status;
+    });
+  }
 
   @override
   void dispose() {
@@ -257,7 +307,6 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   };
 
   bool _submitting = false;
-  bool _submitted = false;
   String? _submissionMessage;
 
   String? get submissionProblem {
@@ -267,7 +316,9 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     if (_uploading.isNotEmpty) return 'Wait for uploads to finish.';
     final missing = documents.where((name) {
       final file = selectedDocuments[name];
-      return file == null || !identical(_uploadedFiles[name], file);
+      return file == null
+          ? !_hasSavedDocument(name)
+          : !identical(_uploadedFiles[name], file);
     }).toList();
     if (missing.isNotEmpty) {
       return 'Upload these documents first: ${missing.join(', ')}';
@@ -276,7 +327,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
   }
 
   Future<void> submitApplication() async {
-    if (_submitting || _submitted) return;
+    if (_submitting) return;
     if (!form.currentState!.validate()) return;
     final problem = submissionProblem;
     if (problem != null) {
@@ -286,14 +337,19 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     final details = applicationDetails();
     setState(() {
       _submitting = true;
-      _submissionMessage = 'Submitting application...';
+      _submissionMessage = null;
     });
     try {
       await submitDriverApplication(widget.accessToken!, details);
       if (!mounted) return;
       setState(() {
-        _submitted = true;
-        _submissionMessage = 'Application submitted. Awaiting manual review.';
+        _applicationStatus = Future.value((
+          status: 'pending',
+          rejectionReason: null,
+          details: const <String, dynamic>{},
+          uploadedDocumentTypes: const <String>{},
+        ));
+        _submissionMessage = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -319,13 +375,12 @@ class _DriverFormState extends State<DriverApplicationScreen> {
             'City: ${fields['city']!.text.trim()}\n\n'
             '${documents.length} documents required:\n\n'
             '${documents.join('\n')}\n\n'
-            'Preview only. Documents have not been uploaded '
-            'and the application has not been submitted.',
+            'Review your details before submitting.',
           ),
         ),
         actions: [
           FilledButton(
-            onPressed: _submitting || _submitted
+            onPressed: _submitting
                 ? null
                 : () {
                     Navigator.of(context).pop();
@@ -345,34 +400,106 @@ class _DriverFormState extends State<DriverApplicationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_submitting || _submitted) {
-      return PopScope(
-        canPop: !_submitting,
-        child: Scaffold(
-          appBar: AppBar(title: const Text('Driver application')),
-          body: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_submitting) const CircularProgressIndicator(),
-                  if (_submitted)
-                    const Icon(
-                      Icons.check_circle,
-                      size: 64,
-                      color: Colors.green,
-                    ),
-                  const SizedBox(height: 20),
-                  Text(_submissionMessage ?? '', textAlign: TextAlign.center),
-                ],
+    if (_submitting) {
+      return _statusScreen('Submitting application...', loading: true);
+    }
+
+    final status = _applicationStatus;
+    if (status == null) return _buildForm();
+
+    return FutureBuilder<DriverApplicationStatus>(
+      future: status,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return _statusScreen('Checking application status...', loading: true);
+        }
+        if (snapshot.hasError) {
+          return _statusScreen(
+            'Could not check application status. ${snapshot.error}',
+            actionLabel: 'Retry',
+            onAction: _retryStatus,
+          );
+        }
+        final application = snapshot.requireData;
+        switch (application.status) {
+          case 'pending':
+            return _statusScreen(
+              'Application submitted. Awaiting manual review.',
+              actionLabel: 'Check status',
+              onAction: _retryStatus,
+            );
+          case 'approved':
+            return _statusScreen(
+              'Application approved.',
+              actionLabel: 'View available rides',
+              onAction: () => Navigator.of(context).pushReplacement(
+                MaterialPageRoute<void>(
+                  builder: (_) => RideScreen(
+                    api: RideApi(widget.accessToken!),
+                    driver: true,
+                  ),
+                ),
               ),
+            );
+          case 'draft':
+            return _buildForm();
+          case 'rejected':
+            return _buildForm(
+              rejected: true,
+              rejectionReason: application.rejectionReason,
+            );
+          default:
+            return _statusScreen(
+              'Unknown application status.',
+              actionLabel: 'Retry',
+              onAction: _retryStatus,
+            );
+        }
+      },
+    );
+  }
+
+  Widget _statusScreen(
+    String message, {
+    bool loading = false,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    return PopScope(
+      canPop: !_submitting,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Driver application'),
+          actions: _accountActions(),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (loading) const CircularProgressIndicator(),
+                const SizedBox(height: 20),
+                Text(message, textAlign: TextAlign.center),
+                if (actionLabel != null)
+                  TextButton(onPressed: onAction, child: Text(actionLabel)),
+              ],
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
 
+  List<Widget> _accountActions() {
+    final token = widget.accessToken;
+    return [
+      if (token != null && token.trim().isNotEmpty)
+        AccountMenu(api: RideApi(token)),
+    ];
+  }
+
+  Widget _buildForm({bool rejected = false, String? rejectionReason}) {
     return Scaffold(
       bottomNavigationBar: _submissionMessage == null
           ? null
@@ -384,7 +511,10 @@ class _DriverFormState extends State<DriverApplicationScreen> {
             ),
 
       backgroundColor: const Color(0xFFF4F7F6),
-      appBar: AppBar(title: const Text('AMAN DRIVE')),
+      appBar: AppBar(
+        title: const Text('AMAN DRIVE'),
+        actions: _accountActions(),
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -407,6 +537,17 @@ class _DriverFormState extends State<DriverApplicationScreen> {
                     const Text(
                       'Complete your profile and review your documents.',
                     ),
+                    if (rejected) ...[
+                      const SizedBox(height: 16),
+                      Card(
+                        child: ListTile(
+                          title: const Text('Application rejected'),
+                          subtitle: Text(
+                            rejectionReason ?? 'Update your application and submit it for review again.',
+                          ),
+                        ),
+                      ),
+                    ],
                     heading('Personal details'),
                     input('full_name'),
                     input('date_of_birth'),

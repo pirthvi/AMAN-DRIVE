@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS account_deletion_requests (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

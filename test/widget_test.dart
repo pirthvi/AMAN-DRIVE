@@ -1,30 +1,57 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:aman_drive/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:aman_drive/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
+  testWidgets('Welcome opens separate admin credentials form', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    await tester.pump(const Duration(seconds: 1));
+    final admin = find.text('Admin sign-in');
+    await tester.ensureVisible(admin);
+    await tester.tap(admin);
+    await tester.pumpAndSettle();
+    expect(find.text('Admin email'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
+    expect(find.text('Authenticator code'), findsOneWidget);
+    expect(find.text('Mobile number'), findsNothing);
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter your email.'), findsOneWidget);
+    expect(find.text('Enter your password.'), findsOneWidget);
+    expect(find.text('Enter the six-digit code.'), findsOneWidget);
+  });
+
+  testWidgets('Welcome screen opens sign-in for either role', (tester) async {
     await tester.pumpWidget(const MyApp());
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    final splashLogo = tester.widget<Image>(find.byType(Image));
+    expect(
+      (splashLogo.image as AssetImage).assetName,
+      'assets/images/aman_drive_logo.png',
+    );
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      Colors.black,
+    );
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('AMAN DRIVE'), findsOneWidget);
+    expect(find.text('Choose how you want to continue'), findsOneWidget);
+    expect(find.text('Continue as Customer'), findsOneWidget);
+    expect(find.text('Continue as Driver'), findsOneWidget);
+
+    for (final role in ['Customer', 'Driver']) {
+      final roleButton = find.text('Continue as $role');
+      await tester.ensureVisible(roleButton);
+      await tester.tap(roleButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('$role sign in'), findsOneWidget);
+      expect(find.text('Mobile number'), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
   });
 }

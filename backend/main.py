@@ -1,5 +1,8 @@
-from auth import router as auth_router
-import os
+from pathlib import Path
+
+from fastapi.responses import FileResponse
+
+from auth import connect_db, router as auth_router
 
 import psycopg
 from fastapi import FastAPI, HTTPException
@@ -9,6 +12,11 @@ app = FastAPI(title="AMAN DRIVE API", version="0.1.0")
 from rides import router as rides_router
 app.include_router(rides_router)
 app.include_router(auth_router)
+from admin_auth import router as admin_auth_router
+app.include_router(admin_auth_router)
+
+from admin_pricing import router as pricing_admin_router
+app.include_router(pricing_admin_router)
 
 from driver_documents import router as documents_router
 from driver_documents import admin_router as document_admin_router
@@ -21,13 +29,7 @@ app.include_router(document_admin_router)
 @app.get("/health")
 def health():
     try:
-        with psycopg.connect(
-            host="db",
-            dbname=os.environ["POSTGRES_DB"],
-            user=os.environ["POSTGRES_USER"],
-            password=os.environ["POSTGRES_PASSWORD"],
-            connect_timeout=5,
-        ) as conn:
+        with connect_db() as conn:
             conn.execute("SELECT 1").fetchone()
     except psycopg.Error:
         raise HTTPException(
@@ -41,6 +43,14 @@ def health():
 from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(CORSMiddleware, allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev'], allow_methods=['POST', 'GET', 'PUT'], allow_headers=['Content-Type', 'Authorization'])
+
+
+@app.get("/account-deletion", include_in_schema=False)
+def account_deletion_page():
+    return FileResponse(
+        Path(__file__).with_name("account_deletion.html"),
+        media_type="text/html",
+    )
 
 
 # Optional local web preview on the API origin.

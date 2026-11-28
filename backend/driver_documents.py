@@ -3,7 +3,7 @@ import json
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
-from auth import connect_db, current_user
+from auth import connect_db, current_admin, current_user
 
 router = APIRouter(prefix="/driver", tags=["Driver documents"])
 RULES = json.loads(
@@ -119,17 +119,37 @@ def list_documents(user: dict = Depends(current_user)):
     ], "required": RULES["required_uploads"]}
 
 
-import os
 from fastapi import Response
 
 admin_router = APIRouter(prefix="/admin/drivers", tags=["Driver review"])
 
 def require_document_admin(user):
-    allowed = {v.strip() for v in
-               os.getenv("AMAN_DRIVER_ADMIN_IDS", "").split(",")
-               if v.strip()}
-    if str(user["user_id"]) not in allowed:
+    if not user["can_review_drivers"]:
         raise HTTPException(403, "Admin permission required")
+
+@admin_router.get("/applications")
+def list_pending_applications(user: dict = Depends(current_admin)):
+    require_document_admin(user)
+    with connect_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, details->>'full_name', details->>'city', submitted_at
+                FROM driver_applications
+                WHERE status = 'pending'
+                  AND submitted_revision = revision
+                  AND user_id <> %s
+                ORDER BY submitted_at ASC NULLS LAST, user_id ASC
+                """,
+                (user["user_id"],),
+            )
+            rows = cur.fetchall()
+    return [
+        {"driver_user_id": uid, "full_name": name,
+         "city": city, "submitted_at": submitted_at}
+        for uid, name, city, submitted_at in rows
+    ]
+
 
 def read_private_document(uid, document_type):
     if document_type not in TYPES:
@@ -161,7 +181,7 @@ def own_document(document_type: str, user: dict = Depends(current_user)):
     return read_private_document(driver_id(user), document_type)
 
 @admin_router.get("/{user_id}/documents")
-def admin_document_list(user_id: int, user: dict = Depends(current_user)):
+def admin_document_list(user_id: int, user: dict = Depends(current_admin)):
     require_document_admin(user)
     with connect_db() as conn:
         with conn.cursor() as cur:
@@ -181,7 +201,7 @@ def admin_document_list(user_id: int, user: dict = Depends(current_user)):
 
 @admin_router.get("/{user_id}/documents/{document_type}")
 def admin_document(user_id: int, document_type: str,
-                   user: dict = Depends(current_user)):
+                   user: dict = Depends(current_admin)):
     require_document_admin(user)
     return read_private_document(user_id, document_type)
 
@@ -338,6 +358,6 @@ def own_application(user: dict = Depends(current_user)):
     return application_view(driver_id(user))
 
 @admin_router.get("/{user_id}/application")
-def admin_application(user_id: int, user: dict = Depends(current_user)):
+def admin_application(user_id: int, user: dict = Depends(current_admin)):
     require_document_admin(user)
     return application_view(user_id)

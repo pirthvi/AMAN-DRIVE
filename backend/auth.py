@@ -1,11 +1,15 @@
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 import psycopg
 from fastapi import APIRouter, HTTPException
+from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -14,7 +18,8 @@ logger = logging.getLogger("uvicorn.error")
 
 def connect_db():
     return psycopg.connect(
-        host="db",
+        host=os.getenv("POSTGRES_HOST", "db"),
+        port=os.getenv("POSTGRES_PORT", "5432"),
         dbname=os.environ["POSTGRES_DB"],
         user=os.environ["POSTGRES_USER"],
         password=os.environ["POSTGRES_PASSWORD"],
@@ -22,20 +27,43 @@ def connect_db():
     )
 
 
-def require_development():
-    if (
-        os.getenv("AUTH_MODE") != "development"
-        or not os.getenv("AUTH_SECRET")
-    ):
+def require_auth_mode():
+    mode = os.getenv("AUTH_MODE")
+    if mode not in ("development", "spext") or not os.getenv("AUTH_SECRET"):
         raise HTTPException(503, "SMS sign-in is not configured")
+    return mode
 
 
-def code_digest(phone, code):
+def code_digest(phone, code, mode, *, deletion=False):
+    purpose = "otp" if mode == "development" else "otp:spext"
+    if deletion:
+        purpose += ":deletion"
     return hmac.new(
         os.environ["AUTH_SECRET"].encode(),
-        f"otp:{phone}:{code}".encode(),
+        f"{purpose}:{phone}:{code}".encode(),
         hashlib.sha256,
     ).hexdigest()
+
+
+def send_spext_otp(phone, code, api_key, key_field):
+    request = Request(
+        "https://api.veevotech.com/v3/sendsms",
+        data=json.dumps({
+            key_field: api_key,
+            "receivernum": phone,
+            "textmessage": f"Your AMAN DRIVE verification code is {code}. It expires in 3 minutes.",
+            "sendernum": "Default",
+        }).encode(),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=8) as response:
+            result = json.loads(response.read(65536))
+    except (URLError, OSError, ValueError):
+        raise HTTPException(502, "Could not send verification SMS") from None
+    if not isinstance(result, dict) or result.get("STATUS") != "SUCCESSFUL":
+        raise HTTPException(502, "Could not send verification SMS")
 
 
 class PhoneRequest(BaseModel):
@@ -44,14 +72,34 @@ class PhoneRequest(BaseModel):
 
 @router.post("/request-otp")
 def request_otp(body: PhoneRequest):
-    require_development()
-    if body.phone != os.getenv("DEV_TEST_PHONE"):
+    return _request_otp(body)
+
+
+@router.post("/account-deletion/request-code")
+def request_deletion_code(body: PhoneRequest):
+    _request_otp(body, deletion=True)
+    return {"status": "accepted"}
+
+
+def _request_otp(body, *, deletion=False):
+    mode = require_auth_mode()
+    if mode == "development" and body.phone != os.getenv("DEV_TEST_PHONE"):
         raise HTTPException(
             403, "Development mode accepts only the configured test number"
         )
 
+    if mode == "spext":
+        api_key = os.getenv("SPEXT_API_KEY", "").strip()
+        key_field = os.getenv("SPEXT_API_KEY_FIELD", "hash").strip()
+        if not api_key or key_field not in ("hash", "apikey"):
+            raise HTTPException(503, "SMS sign-in is not configured")
+
     code = f"{secrets.randbelow(1000000):06d}"
     with connect_db() as conn:
+        if deletion and not conn.execute(
+            "SELECT 1 FROM users WHERE phone = %s", (body.phone,),
+        ).fetchone():
+            return
         row = conn.execute(
             """
             INSERT INTO otp_challenges
@@ -72,22 +120,27 @@ def request_otp(body: PhoneRequest):
                    OR otp_challenges.expires_at <= NOW())
             RETURNING phone
             """,
-            (body.phone, code_digest(body.phone, code)),
+            (body.phone, code_digest(body.phone, code, mode, deletion=deletion)),
         ).fetchone()
 
-    if row is None:
-        raise HTTPException(
-            429,
-            "Please wait before requesting another code",
-            headers={"Retry-After": "60"},
-        )
+        if row is None:
+            if deletion:
+                return
+            raise HTTPException(
+                429,
+                "Please wait before requesting another code",
+                headers={"Retry-After": "60"},
+            )
+        if mode == "spext":
+            send_spext_otp(body.phone, code, api_key, key_field)
 
-    logger.warning("DEVELOPMENT TEST OTP: %s", code)
+    if mode == "development":
+        logger.warning("DEVELOPMENT TEST OTP: %s", code)
     return {
-        "status": "development_code_generated",
+        "status": "sms_sent" if mode == "spext" else "development_code_generated",
         "expires_in": 180,
         "resend_after": 60,
-        "sms_sent": False,
+        "sms_sent": mode == "spext",
     }
 
 from typing import Literal
@@ -96,19 +149,32 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 
-class VerifyRequest(PhoneRequest):
+class VerifyCodeRequest(PhoneRequest):
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class VerifyRequest(VerifyCodeRequest):
     role: Literal["customer", "driver"]
 
 
 def token_digest(token):
-    return hashlib.sha256(token.encode()).hexdigest()
+    value = f"spext:{token}" if os.getenv("AUTH_MODE") == "spext" else token
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 @router.post("/verify-otp")
 def verify_otp(body: VerifyRequest):
-    require_development()
-    if body.phone != os.getenv("DEV_TEST_PHONE"):
+    return _verify_otp(body)
+
+
+@router.post("/account-deletion/submit")
+def submit_web_deletion(body: VerifyCodeRequest):
+    return _verify_otp(body, deletion=True)
+
+
+def _verify_otp(body, *, deletion=False):
+    mode = require_auth_mode()
+    if mode == "development" and body.phone != os.getenv("DEV_TEST_PHONE"):
         raise HTTPException(403, "Use the configured development test number")
 
     result = None
@@ -129,7 +195,7 @@ def verify_otp(body: VerifyRequest):
             and challenge[3] is None
         ):
             if not hmac.compare_digest(
-                challenge[0], code_digest(body.phone, body.code)
+                challenge[0], code_digest(body.phone, body.code, mode, deletion=deletion)
             ):
                 conn.execute(
                     """
@@ -147,48 +213,56 @@ def verify_otp(body: VerifyRequest):
                     """,
                     (body.phone,),
                 )
-                user_id = conn.execute(
-                    """
-                    INSERT INTO users (phone, phone_verified_at)
-                    VALUES (%s, NOW())
-                    ON CONFLICT (phone) DO UPDATE
-                    SET phone_verified_at = NOW()
-                    RETURNING id
-                    """,
-                    (body.phone,),
-                ).fetchone()[0]
-                conn.execute(
-                    """
-                    INSERT INTO user_roles (user_id, role)
-                    VALUES (%s, %s) ON CONFLICT DO NOTHING
-                    """,
-                    (user_id, body.role),
-                )
-                if body.role == "driver":
+                if deletion:
+                    account = conn.execute(
+                        "SELECT id FROM users WHERE phone = %s FOR KEY SHARE",
+                        (body.phone,),
+                    ).fetchone()
+                    if account is not None:
+                        result = _record_deletion_request(conn, account[0])
+                else:
+                    user_id = conn.execute(
+                        """
+                        INSERT INTO users (phone, phone_verified_at)
+                        VALUES (%s, NOW())
+                        ON CONFLICT (phone) DO UPDATE
+                        SET phone_verified_at = NOW()
+                        RETURNING id
+                        """,
+                        (body.phone,),
+                    ).fetchone()[0]
                     conn.execute(
                         """
-                        INSERT INTO driver_profiles (user_id)
-                        VALUES (%s) ON CONFLICT DO NOTHING
+                        INSERT INTO user_roles (user_id, role)
+                        VALUES (%s, %s) ON CONFLICT DO NOTHING
                         """,
-                        (user_id,),
+                        (user_id, body.role),
                     )
-                token = secrets.token_urlsafe(32)
-                conn.execute(
-                    """
-                    INSERT INTO auth_sessions
-                      (token_hash, user_id, expires_at)
-                    VALUES (%s, %s, NOW() + INTERVAL '24 hours')
-                    """,
-                    (token_digest(token), user_id),
-                )
-                result = {
-                    "mode": "development",
-                    "access_token": token,
-                    "token_type": "bearer",
-                    "expires_in": 86400,
-                    "user_id": user_id,
-                    "selected_role": body.role,
-                }
+                    if body.role == "driver":
+                        conn.execute(
+                            """
+                            INSERT INTO driver_profiles (user_id)
+                            VALUES (%s) ON CONFLICT DO NOTHING
+                            """,
+                            (user_id,),
+                        )
+                    token = secrets.token_urlsafe(32)
+                    conn.execute(
+                        """
+                        INSERT INTO auth_sessions
+                          (token_hash, user_id, expires_at)
+                        VALUES (%s, %s, NOW() + INTERVAL '24 hours')
+                        """,
+                        (token_digest(token), user_id),
+                    )
+                    result = {
+                        "mode": mode,
+                        "access_token": token,
+                        "token_type": "bearer",
+                        "expires_in": 86400,
+                        "user_id": user_id,
+                        "selected_role": body.role,
+                    }
 
     if result is None:
         raise HTTPException(400, "Invalid, expired, or already used code")
@@ -198,11 +272,35 @@ def verify_otp(body: VerifyRequest):
 bearer = HTTPBearer(auto_error=False)
 
 
+def admin_token_hash(token):
+    return hashlib.sha256(b"admin-session:" + token.encode()).digest()
+
+
+def current_admin(credentials=Depends(bearer)):
+    if credentials is None or len(credentials.credentials) > 128:
+        raise HTTPException(401, "Admin sign-in required")
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT admin.user_id, admin.can_review_drivers, admin.can_manage_pricing
+            FROM admin_sessions AS session
+            JOIN admin_credentials AS admin ON admin.user_id = session.user_id
+            WHERE session.token_hash = %s AND session.expires_at > now()
+              AND admin.totp_nonce IS NOT NULL
+            """,
+            (admin_token_hash(credentials.credentials),),
+        )
+        admin = cur.fetchone()
+    if admin is None:
+        raise HTTPException(401, "Admin sign-in required")
+    return admin
+
+
 @router.get("/me")
 def current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
 ):
-    require_development()
+    mode = require_auth_mode()
     if credentials is None:
         raise HTTPException(
             401, "Sign in required",
@@ -234,12 +332,170 @@ def current_user(
         ).fetchone()
 
     return {
-        "mode": "development",
+        "mode": mode,
         "user_id": user[0],
         "phone": user[1],
         "roles": [row[0] for row in roles],
         "driver_approval": driver[0] if driver else None,
     }
+
+
+@router.post("/account-deletion-request")
+def request_account_deletion(user=Depends(current_user)):
+    with connect_db() as conn:
+        return _record_deletion_request(conn, user["user_id"])
+
+
+@router.get("/admin/account-deletion-requests")
+def list_account_deletion_requests(user=Depends(current_admin)):
+    if not user["can_review_drivers"]:
+        raise HTTPException(403, "Admin access required")
+    with connect_db() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT request.user_id, request.requested_at,
+                    EXISTS (
+                        SELECT 1 FROM rides
+                        WHERE ((
+                            customer_user_id = request.user_id
+                            AND status IN ('requested', 'accepted', 'in_progress')
+                        ) OR (
+                            driver_user_id = request.user_id
+                            AND status IN ('accepted', 'in_progress')
+                        ))
+                        AND NOT EXISTS (
+                            SELECT 1 FROM ride_negotiations AS negotiation
+                            WHERE negotiation.ride_id = rides.id
+                              AND rides.status = 'requested'
+                              AND negotiation.expires_at <= clock_timestamp()
+                        )
+                    ) AS has_active_ride
+                FROM account_deletion_requests AS request
+                ORDER BY request.requested_at, request.user_id
+                """
+            )
+            return cur.fetchall()
+
+
+def _record_deletion_request(conn, user_id):
+    conn.execute(
+        """
+        INSERT INTO account_deletion_requests (user_id)
+        VALUES (%s)
+        ON CONFLICT (user_id) DO NOTHING
+        """,
+        (user_id,),
+    )
+    requested_at, = conn.execute(
+        "SELECT requested_at FROM account_deletion_requests WHERE user_id = %s",
+        (user_id,),
+    ).fetchone()
+    return {"status": "pending", "requested_at": requested_at}
+
+
+@router.post("/admin/account-deletion-requests/{user_id}/complete")
+def complete_account_deletion(user_id: int, user=Depends(current_admin)):
+    if not user["can_review_drivers"]:
+        raise HTTPException(403, "Admin access required")
+
+    with connect_db() as conn:
+        # Serialize the ride check and cleanup against ride creation and updates.
+        conn.execute("LOCK TABLE rides IN SHARE ROW EXCLUSIVE MODE")
+        account = conn.execute(
+            """
+            SELECT users.phone
+            FROM account_deletion_requests AS request
+            JOIN users ON users.id = request.user_id
+            WHERE request.user_id = %s
+            FOR UPDATE OF users, request
+            """,
+            (user_id,),
+        ).fetchone()
+        if account is None:
+            raise HTTPException(404, "Pending deletion request not found")
+
+        if conn.execute(
+            """
+            SELECT 1 FROM rides
+            WHERE (customer_user_id = %s OR driver_user_id = %s)
+              AND status IN ('requested', 'accepted', 'in_progress')
+              AND NOT EXISTS (
+                  SELECT 1 FROM ride_negotiations AS negotiation
+                  WHERE negotiation.ride_id = rides.id
+                    AND rides.status = 'requested'
+                    AND negotiation.expires_at <= clock_timestamp()
+              )
+            LIMIT 1
+            """,
+            (user_id, user_id),
+        ).fetchone():
+            raise HTTPException(409, "Resolve active rides before deleting this account")
+
+        conn.execute(
+            """
+            DELETE FROM rides
+            WHERE (customer_user_id = %s OR driver_user_id = %s)
+              AND (status <> 'completed'
+                   OR customer_user_id IS NULL OR driver_user_id IS NULL)
+            """,
+            (user_id, user_id),
+        )
+        conn.execute(
+            """
+            UPDATE ride_negotiations AS negotiation
+            SET destination_latitude = NULL, destination_longitude = NULL
+            FROM rides
+            WHERE rides.id = negotiation.ride_id
+              AND (rides.customer_user_id = %s OR rides.driver_user_id = %s)
+            """,
+            (user_id, user_id),
+        )
+        conn.execute(
+            """
+            UPDATE ride_destination_changes AS change
+            SET original_dropoff = NULL, proposed_dropoff = NULL,
+                latitude = NULL, longitude = NULL
+            FROM rides
+            WHERE rides.id = change.ride_id
+              AND (rides.customer_user_id = %s OR rides.driver_user_id = %s)
+            """,
+            (user_id, user_id),
+        )
+        conn.execute(
+            """
+            UPDATE rides
+            SET customer_user_id = NULLIF(customer_user_id, %s),
+                driver_user_id = NULLIF(driver_user_id, %s),
+                pickup = 'Pickup removed',
+                dropoff = 'Drop-off removed',
+                pickup_latitude = NULL,
+                pickup_longitude = NULL
+            WHERE status = 'completed'
+              AND (customer_user_id = %s OR driver_user_id = %s)
+            """,
+            (user_id, user_id, user_id, user_id),
+        )
+        conn.execute("DELETE FROM otp_challenges WHERE phone = %s", (account[0],))
+        conn.execute(
+            "UPDATE ride_negotiations SET expires_at = LEAST(expires_at, clock_timestamp()) "
+            "WHERE driver_user_id = %s",
+            (user_id,),
+        )
+        conn.execute("DELETE FROM auth_sessions WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM driver_profiles WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM user_roles WHERE user_id = %s", (user_id,))
+        conn.execute(
+            "DELETE FROM driver_review_audit WHERE driver_user_id = %s",
+            (str(user_id),),
+        )
+        conn.execute(
+            "UPDATE driver_review_audit SET reviewer_user_id = 'deleted' "
+            "WHERE reviewer_user_id = %s",
+            (str(user_id),),
+        )
+        conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+    return {"status": "completed"}
 
 
 from fastapi import Depends as _aman_depends
@@ -255,7 +511,6 @@ def require_approved_driver(
     return user
 
 
-import os as _review_os
 from typing import Literal as _ReviewLiteral
 from pydantic import BaseModel as _ReviewModel
 from pydantic import Field as _ReviewField
@@ -264,22 +519,16 @@ class DriverReviewRequest(_ReviewModel):
     decision: _ReviewLiteral["approved", "rejected"]
     reason: str = _ReviewField(min_length=3, max_length=500)
     documents_reviewed: bool = False
+    expected_revision: int | None = _ReviewField(default=None, ge=0)
 
 @router.post("/admin/drivers/{driver_id}/review")
 def review_driver(
     driver_id: str,
     body: DriverReviewRequest,
-    reviewer: dict = _aman_depends(current_user),
+    reviewer: dict = _aman_depends(current_admin),
 ):
-    allowed = {
-        value.strip()
-        for value in _review_os.getenv(
-            "AMAN_DRIVER_ADMIN_IDS", ""
-        ).split(",")
-        if value.strip()
-    }
     reviewer_id = str(reviewer["user_id"])
-    if reviewer_id not in allowed:
+    if not reviewer.get("can_review_drivers"):
         raise _aman_http_error(403, "Admin permission required")
     if driver_id == reviewer_id:
         raise _aman_http_error(403, "Self-review is not allowed")
@@ -313,6 +562,8 @@ def review_driver(
             app_status, revision, submitted_revision, details = application
             if app_status != "pending" or submitted_revision != revision:
                 raise _aman_http_error(409, "Current application is not submitted")
+            if body.expected_revision is not None and body.expected_revision != revision:
+                raise _aman_http_error(409, "Application changed. Reopen it before reviewing.")
             cur.execute(
                 "SELECT document_type FROM driver_documents WHERE user_id::text=%s",
                 (driver_id,)

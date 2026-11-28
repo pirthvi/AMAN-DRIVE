@@ -1,0 +1,6 @@
+services:
+  api:
+    environment:
+      AUTH_MODE: spext
+      SPEXT_API_KEY: "${SPEXT_API_KEY:?Set SPEXT_API_KEY in the backend environment}"
+      SPEXT_API_KEY_FIELD: "${SPEXT_API_KEY_FIELD:-hash}"
