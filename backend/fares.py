@@ -88,16 +88,6 @@ def estimate_fare(
     covered_kilometers = kilometers + Decimal(pickup_meters) / 1000
     covered_hours = (Decimal(str(duration_seconds)) + pickup_seconds) / 3600
     return_rule_id = None
-    if booking_mode == "city_to_city":
-        if pickup is None or destination is None:
-            return None
-        return_rule = _intercity_return_rule(conn, vehicle_type, pickup, destination)
-        if return_rule is None:
-            return None
-        return_rule_id, empty_meters, empty_seconds, passenger_probability, cost_factor = return_rule
-        expected_share = (1 - passenger_probability) * cost_factor
-        covered_kilometers += Decimal(empty_meters) * expected_share / 1000
-        covered_hours += Decimal(empty_seconds) * expected_share / 3600
     running_cost = fuel_liters * fuel_price / 100 + maintenance + tyres + depreciation
     required = covered_kilometers * running_cost + covered_hours * hourly_earnings
     floor = sustainable_fare(required, commission_bps)
