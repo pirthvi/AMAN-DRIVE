@@ -54,16 +54,25 @@ def send_spext_otp(phone, code, api_key, key_field):
             "textmessage": f"Your AMAN DRIVE verification code is {code}. It expires in 3 minutes.",
             "sendernum": "Default",
         }).encode(),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "AMAN-DRIVE/1.0"},
         method="POST",
     )
     try:
         with urlopen(request, timeout=8) as response:
             result = json.loads(response.read(65536))
-    except (URLError, OSError, ValueError):
-        raise HTTPException(502, "Could not send verification SMS") from None
+    except Exception as exc:
+        detail = str(exc)
+        if hasattr(exc, "read"):
+            try:
+                detail = exc.read(2000).decode("utf-8", "replace")
+            except Exception:
+                pass
+        detail = detail.replace(api_key, "[REDACTED]")
+        raise HTTPException(502, f"SMS transport error ({type(exc).__name__}): {detail[:300]}") from None
+
     if not isinstance(result, dict) or result.get("STATUS") != "SUCCESSFUL":
-        raise HTTPException(502, "Could not send verification SMS")
+        safe = {k: result[k] for k in ("STATUS", "ERROR_FILTER", "ERROR_CODE", "ERROR_DESCRIPTION") if isinstance(result, dict) and k in result}
+        raise HTTPException(502, f"SMS provider rejected request: {json.dumps(safe)}")
 
 
 class PhoneRequest(BaseModel):
