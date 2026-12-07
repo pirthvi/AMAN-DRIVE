@@ -6,12 +6,14 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'api_config.dart';
+
 Future<void> uploadDriverDocument({
   required String token,
   required String type,
   required Uint8List bytes,
 }) async {
-  const base = String.fromEnvironment('API_BASE_URL');
+  const base = ApiConfig.apiBaseUrl;
   if (base.trim().isEmpty) {
     throw Exception('Server address missing.');
   }
@@ -88,7 +90,7 @@ typedef DriverApplicationStatus = ({
 Future<DriverApplicationStatus> fetchDriverApplicationStatus(
   String token,
 ) async {
-  const base = String.fromEnvironment('API_BASE_URL');
+  const base = ApiConfig.apiBaseUrl;
   if (base.trim().isEmpty || token.trim().isEmpty) {
     throw Exception('Server address or login session missing.');
   }
@@ -126,7 +128,7 @@ Future<Map<String, dynamic>> submitDriverApplication(
   String token,
   Map<String, dynamic> details,
 ) async {
-  const base = String.fromEnvironment('API_BASE_URL');
+  const base = ApiConfig.apiBaseUrl;
   if (base.trim().isEmpty || token.trim().isEmpty) {
     throw Exception('Server address or login session missing.');
   }

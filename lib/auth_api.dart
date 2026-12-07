@@ -2,8 +2,10 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'api_config.dart';
+
 class AuthApi {
-  static const baseUrl = String.fromEnvironment('API_BASE_URL');
+  static const baseUrl = ApiConfig.apiBaseUrl;
 
   static String _normalizePhone(String input) {
     final phone = input.trim().replaceAll(RegExp(r'[\s()-]'), '');
