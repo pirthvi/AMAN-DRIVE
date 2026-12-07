@@ -6,6 +6,7 @@ import 'api_config.dart';
 
 class AuthApi {
   static const baseUrl = ApiConfig.apiBaseUrl;
+  static const _requestTimeout = Duration(seconds: 90);
 
   static String _normalizePhone(String input) {
     final phone = input.trim().replaceAll(RegExp(r'[\s()-]'), '');
@@ -29,7 +30,7 @@ class AuthApi {
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({'phone': phone}),
         )
-        .timeout(const Duration(seconds: 15));
+        .timeout(_requestTimeout);
 
     final data = jsonDecode(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -60,7 +61,7 @@ class AuthApi {
             'role': role.trim().toLowerCase(),
           }),
         )
-        .timeout(const Duration(seconds: 15));
+        .timeout(_requestTimeout);
 
     final data = jsonDecode(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
